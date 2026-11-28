@@ -134,6 +134,7 @@ result). Not run yet: ⬜.
 | Autofill end to end (desktop rebuilt with the dialog plugin) | 12/12 steps |
 | Fuzzing | no crash: `import_nordpass` 951 k runs (180 s), `item_decode` 3.34 M runs (60 s, after the encoding change) |
 | Mutation checks | dropping the pending import on lock removed → desktop test fails; duplicate detection disabled → client import tests fail |
+| CI run 49 (commit `116b9f2`) | all 16 jobs green: Rust tests on Linux, Windows and macOS (dev and release), server tests, Compose smoke test, desktop UI, **real desktop application with the import step and a real server**, autofill end to end, extension, installers for the three systems (dialog plugin built on each), WebAssembly, dependency policy, docs |
 | NordPass compatibility | **not checked**: no real export available yet (AUDIT D-2) |
 
 ## Results — 2026-11-27, end of M5 (Linux x86_64, toolchain 1.97.0)
