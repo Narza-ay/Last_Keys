@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Name of the native messaging host (provisional, like the application
+/// Name of the native messaging host (same prefix as the application
 /// identifier).
 pub const HOST_NAME: &str = "app.lastkeys.bridge";
 
@@ -27,7 +27,8 @@ pub const HOST_NAME: &str = "app.lastkeys.bridge";
 /// the Chrome Web Store ID is added when the owner publishes the extension.
 pub const CHROMIUM_EXTENSION_IDS: &[&str] = &["bblheiicocdmmkjnhdeehaedddgcfhok"];
 
-/// Firefox add-on IDs allowed to start the relay (provisional).
+/// Firefox add-on IDs allowed to start the relay (provisional until the
+/// add-on is published, AUDIT decision 12).
 pub const FIREFOX_EXTENSION_IDS: &[&str] = &["browser-extension@lastkeys.app"];
 
 /// Family of a browser: which manifest format and caller arguments it uses.

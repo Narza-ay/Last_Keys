@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 lk-client.workspace = true
+lk-import.workspace = true
 lk-crypto.workspace = true
 lk-generator.workspace = true
 lk-vault.workspace = true

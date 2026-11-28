@@ -269,3 +269,87 @@ fn ambiguous_and_unknown_references() {
     let m = err(&lk(&e.vault, &["show", "ffffffff"], &[MASTER]));
     assert!(m.contains("no item matches"));
 }
+
+#[test]
+fn nordpass_import() {
+    let e = env();
+    init(&e);
+    let export = e.vault.parent().unwrap().join("nordpass.csv");
+    std::fs::write(
+        &export,
+        "name,url,username,password,note,folder,cardnumber,expirydate,type\n\
+         Forum,https://forum.example.org,alice,imported-pw-1,,Social,,,password\n\
+         Forum,https://forum.example.org,alice,imported-pw-1,,Social,,,password\n\
+         Forum (old),https://forum.example.org,alice,older-pw,,Social,,,password\n\
+         Visa,,,,,Finance,4111111111111111,09/27,credit_card\n\
+         Router,ftp://192.168.1.1,admin,router-pw,,,,,password\n\
+         Odd,,,,,,,,passkey\n",
+    )
+    .unwrap();
+    let path = export.to_str().unwrap();
+
+    let dry = ok(&lk(
+        &e.vault,
+        &["import", "nordpass", path, "--dry-run"],
+        &[MASTER],
+    ));
+    assert!(
+        dry.contains("line 2     new        login        Forum  [Social]"),
+        "{dry}"
+    );
+    assert!(dry.contains("line 3     duplicate"), "{dry}");
+    assert!(dry.contains("line 4     similar"), "{dry}");
+    assert!(
+        dry.contains("line 6     warning: url not in the expected format"),
+        "{dry}"
+    );
+    assert!(
+        dry.contains("line 7     error: unknown entry type"),
+        "{dry}"
+    );
+    assert!(
+        dry.contains("3 new, 1 duplicate(s) never imported, 1 similar"),
+        "{dry}"
+    );
+    assert!(dry.contains("Dry run: nothing was saved."));
+    // Neither the preview nor the report shows a secret.
+    assert!(!dry.contains("imported-pw-1") && !dry.contains("4111"));
+    assert!(ok(&lk(&e.vault, &["list"], &[MASTER])).trim().is_empty());
+
+    let out = lk(&e.vault, &["import", "nordpass", path], &[MASTER]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("Imported 3 item(s): 2 login(s), 0 note(s), 1 card(s), 0 identit(y/ies)."),
+        "{stdout}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("delete it now"));
+    let list = ok(&lk(&e.vault, &["list"], &[MASTER]));
+    assert!(list.contains("Forum") && list.contains("Visa") && list.contains("Router"));
+    assert!(!list.contains("Forum (old)"));
+
+    // Importing again adds nothing; --include-similar adds the similar one.
+    let again = ok(&lk(&e.vault, &["import", "nordpass", path], &[MASTER]));
+    assert!(again.contains("Imported 0 item(s)"), "{again}");
+    let similar = ok(&lk(
+        &e.vault,
+        &["import", "nordpass", path, "--include-similar"],
+        &[MASTER],
+    ));
+    assert!(similar.contains("Imported 1 item(s)"), "{similar}");
+
+    // The plaintext export is left where it was: only the user deletes it.
+    assert!(export.exists());
+    // A file that is not a NordPass export is refused as a whole.
+    std::fs::write(&export, "label,website\nx,y\n").unwrap();
+    let refused = err(&lk(&e.vault, &["import", "nordpass", path], &[MASTER]));
+    assert!(
+        refused.contains("not a NordPass CSV export: missing columns: name"),
+        "{refused}"
+    );
+    let missing = err(&lk(
+        &e.vault,
+        &["import", "nordpass", "/nonexistent/file.csv"],
+        &[MASTER],
+    ));
+    assert!(missing.contains("cannot read"), "{missing}");
+}

@@ -135,3 +135,23 @@ test("keyboard: arrows move in the list, Ctrl+F searches, Escape closes a dialog
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("import: preview a NordPass export, import, then delete the file", async ({ page }) => {
+  await openVault(page);
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByText("NordPass does not document its export format")).toBeVisible();
+  await page.getByRole("button", { name: "Choose the CSV file…" }).click();
+  await expect(page.getByText("File: nordpass_export.csv")).toBeVisible();
+  const entries = page.getByRole("list", { name: "Entries" });
+  await expect(entries.getByRole("listitem")).toHaveCount(7);
+  await expect(entries.locator('[data-status="duplicate"]')).toContainText("same as line 4");
+  await expect(page.getByText("netflix-pw")).toHaveCount(0);
+  await page.getByText("Also import similar entries", { exact: true }).click();
+  await page.getByRole("button", { name: "Import 6 items" }).click();
+  await expect(page.getByText("6 items imported.")).toBeVisible();
+  await page.getByRole("button", { name: "Delete nordpass_export.csv" }).click();
+  await expect(page.getByText("The export file is deleted.").first()).toBeVisible();
+  await page.getByRole("button", { name: "Open the vault" }).click();
+  await expect(page.getByRole("option", { name: /Forum Linux/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Visa Premier/ })).toHaveCount(2);
+});

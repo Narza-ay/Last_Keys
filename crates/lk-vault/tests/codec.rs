@@ -103,8 +103,22 @@ fn oversized_items_are_rejected() {
             kind: FieldKind::Text,
         })
         .collect();
-    // 64 × 8 KiB = 512 KiB: valid and under the limit.
-    codec::encode(&note).unwrap();
+    // 64 × 8 KiB = 512 KiB: valid and under the limit. The buffer grows
+    // by hand (wiping each smaller one); the output is plain JSON.
+    let encoded = codec::encode(&note).unwrap();
+    assert_eq!(encoded.as_slice(), serde_json::to_vec(&note).unwrap());
+    assert_eq!(codec::decode(&encoded).unwrap(), note);
+    // Control characters are escaped as `\u0001` (6 bytes): 64 valid
+    // values of 8 KiB give 3 MiB of JSON, refused while it is serialized.
+    note.custom_fields = (0..64)
+        .map(|i| CustomField {
+            name: format!("f{i}"),
+            value: "\u{1}".repeat(8 * 1024).into(),
+            kind: FieldKind::Text,
+        })
+        .collect();
+    note.validate().unwrap();
+    assert_eq!(codec::encode(&note), Err(VaultError::TooLarge));
     assert_eq!(
         codec::decode(&vec![b' '; MAX_ITEM_BYTES + 1]),
         Err(VaultError::TooLarge)

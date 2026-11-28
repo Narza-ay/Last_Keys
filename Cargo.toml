@@ -13,6 +13,7 @@ members = [
   "crates/lk-client",
   "crates/lk-autofill",
   "crates/lk-bridge",
+  "crates/lk-import",
   "apps/cli",
   "apps/server",
   "apps/desktop/src-tauri",
@@ -45,6 +46,7 @@ lk-sync = { path = "crates/lk-sync" }
 lk-client = { path = "crates/lk-client" }
 lk-autofill = { path = "crates/lk-autofill" }
 lk-bridge = { path = "crates/lk-bridge" }
+lk-import = { path = "crates/lk-import" }
 
 # Cryptography (RustCrypto / dalek / rust-hpke). No custom primitives.
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
@@ -91,6 +93,9 @@ rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"
 tauri = { version = "=2.12.5" }
 tauri-build = { version = "=2.7.4" }
 arboard = { version = "3.7.0", default-features = false }
+# Native file dialog opened from Rust only (import, ADR-0012); its JavaScript
+# commands are not granted to the web view.
+tauri-plugin-dialog = { version = "=2.8.4" }
 # Per-user directories (already used by Tauri); the browser bridge needs them
 # before Tauri starts (relay mode, ADR-0011).
 dirs = { version = "7.0.0" }

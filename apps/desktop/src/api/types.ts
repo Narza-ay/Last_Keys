@@ -317,6 +317,71 @@ export interface CopyResult {
   clearsInSeconds: number;
 }
 
+// ------------------------------------------------- import (ADR-0012)
+
+export type ImportSource = "nord_pass";
+
+export type EntryStatus = "new" | "duplicate" | "similar";
+
+export type ImportMatch = { in: "vault"; id: string; title: string } | { in: "file"; line: number };
+
+export interface PreviewEntry {
+  line: number;
+  kind: ItemKind;
+  title: string;
+  subtitle: string | null;
+  folder: string | null;
+  status: EntryStatus;
+  match: ImportMatch | null;
+}
+
+/** A warning (entry imported) or an error (row skipped), by line; codes only. */
+export type ImportIssue = { line: number } & (
+  | { code: "kept_as_custom_field"; field: string }
+  | { code: "folder_row" }
+  | { code: "column_count" }
+  | { code: "unknown_type" }
+  | { code: "empty_entry" }
+  | { code: "invalid_entry"; field: string }
+);
+
+export interface PreviewCounts {
+  new: number;
+  duplicates: number;
+  similar: number;
+  failed: number;
+  warnings: number;
+}
+
+export interface ImportPreview {
+  source: ImportSource;
+  entries: PreviewEntry[];
+  issues: ImportIssue[];
+  ignoredColumns: string[];
+  folders: string[];
+  counts: PreviewCounts;
+}
+
+export interface ImportLoaded {
+  fileName: string;
+  preview: ImportPreview;
+}
+
+export interface KindCounts {
+  logins: number;
+  notes: number;
+  cards: number;
+  identities: number;
+}
+
+export interface ImportReport {
+  imported: KindCounts;
+  skippedDuplicates: number;
+  skippedSimilar: number;
+  failed: number;
+  issues: ImportIssue[];
+}
+
 /** Error returned by the back end: a stable code and an English message. */
 export interface UiError {
   kind: string;

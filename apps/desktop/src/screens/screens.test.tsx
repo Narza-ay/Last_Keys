@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../App";
 import { createMockBackend, MOCK_PASSWORD } from "../api/mock";
@@ -146,5 +146,86 @@ describe("browser extension", () => {
     expect(screen.queryByRole("option", { name: /example\.net/ })).not.toBeInTheDocument();
     (window as unknown as { __lkMockSavedFromBrowser: () => void }).__lkMockSavedFromBrowser();
     expect(await screen.findByRole("option", { name: /example\.net/ })).toBeInTheDocument();
+  });
+});
+
+describe("import", () => {
+  async function openImport(query: string, name = "Import") {
+    const user = userEvent.setup();
+    const backend = start(query);
+    await user.click(await screen.findByRole("button", { name }));
+    return { user, backend };
+  }
+
+  it("previews a NordPass export, imports new entries only, then deletes the file", async () => {
+    const { user } = await openImport("?state=unlocked&lang=en");
+    await user.click(await screen.findByRole("button", { name: "Choose the CSV file…" }));
+    expect(await screen.findByText("File: nordpass_export.csv")).toBeInTheDocument();
+    const entries = screen.getByRole("list", { name: "Entries" });
+    const rows = within(entries).getAllByRole("listitem");
+    expect(rows.map((r) => r.dataset.status)).toEqual([
+      "similar", "new", "new", "duplicate", "similar", "new", "new",
+    ]);
+    expect(rows[0]).toHaveTextContent("resembles “GitHub” in your vault");
+    expect(rows[3]).toHaveTextContent("same as line 4");
+    expect(rows[2]).toHaveTextContent("Two-factor secret: unexpected format, kept in a custom field");
+    const problems = screen.getByRole("list", { name: "Rows not imported" });
+    expect(problems).toHaveTextContent("line 12 — unknown entry type");
+    expect(problems).toHaveTextContent("line 11 — folder row");
+    expect(screen.getByText("Columns not imported: date_created")).toBeInTheDocument();
+    // No secret value reaches the preview.
+    expect(document.body).not.toHaveTextContent("netflix-pw");
+    expect(document.body).not.toHaveTextContent("4242424242424242");
+
+    await user.click(screen.getByRole("button", { name: "Import 4 items" }));
+    expect(await screen.findByText("4 items imported.")).toBeInTheDocument();
+    expect(screen.getByText("Similar entries skipped").nextSibling).toHaveTextContent("2");
+    expect(screen.getByText("Duplicates skipped").nextSibling).toHaveTextContent("1");
+    await user.click(screen.getByRole("button", { name: "Delete nordpass_export.csv" }));
+    expect((await screen.findAllByText("The export file is deleted.")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Delete nordpass_export.csv" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open the vault" }));
+    expect(await screen.findByRole("option", { name: /Forum Linux/ })).toBeInTheDocument();
+  });
+
+  it("never imports duplicates twice; similar entries only on request", async () => {
+    const { user } = await openImport("?state=unlocked&lang=en");
+    await user.click(await screen.findByRole("button", { name: "Choose the CSV file…" }));
+    await user.click(await screen.findByRole("button", { name: "Import 4 items" }));
+    await user.click(await screen.findByRole("button", { name: "Import another file" }));
+    await user.click(screen.getByRole("button", { name: "Choose the CSV file…" }));
+    expect(await screen.findByText("Nothing new to import.")).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "Import 0 items" });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: "Also import similar entries" }));
+    await user.click(screen.getByRole("button", { name: "Import 2 items" }));
+    expect(await screen.findByText("2 items imported.")).toBeInTheDocument();
+  });
+
+  it("reports a file that is not a NordPass export, and a closed dialog changes nothing", async () => {
+    const { user } = await openImport("?state=unlocked&lang=en&import=wrong_format");
+    await user.click(await screen.findByRole("button", { name: "Choose the CSV file…" }));
+    expect(await screen.findByText("This file is not a NordPass CSV export.")).toBeInTheDocument();
+    cleanup();
+    const second = await openImport("?state=unlocked&lang=en&import=cancel");
+    const choose = await screen.findByRole("button", { name: "Choose the CSV file…" });
+    await second.user.click(choose);
+    await waitFor(() => expect(choose).not.toHaveAttribute("aria-busy"));
+    expect(screen.queryByRole("list", { name: "Entries" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/not a NordPass/)).not.toBeInTheDocument();
+  });
+
+  it("is translated in French", async () => {
+    const { user } = await openImport("?state=unlocked&lang=fr", "Importer");
+    await user.click(await screen.findByRole("button", { name: "Choisir le fichier CSV…" }));
+    const entries = await screen.findByRole("list", { name: "Entrées" });
+    // French typography puts no-break spaces inside quotes and before ":".
+    expect(entries).toHaveTextContent(/ressemble à «\s?GitHub\s?» dans votre coffre/);
+    expect(entries).toHaveTextContent(/Secret à deux facteurs\s?: format inattendu/);
+    expect(screen.getByRole("list", { name: "Lignes non importées" })).toHaveTextContent(
+      "ligne 12 — type d’entrée inconnu",
+    );
+    expect(screen.getByRole("button", { name: "Importer 4 éléments" })).toBeEnabled();
   });
 });

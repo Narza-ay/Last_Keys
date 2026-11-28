@@ -1,6 +1,6 @@
 # Last Keys desktop application (Windows, macOS, Linux)
 
-**Status: implemented (milestones M4, M5).** Tested end to end on Linux
+**Status: implemented (milestones M4, M5, M6).** Tested end to end on Linux
 (the real application, through WebDriver); built and packaged by CI on
 Windows and macOS, not yet tested on physical Windows or macOS machines
 (see [docs/PLATFORM_COMPATIBILITY.md](../../docs/PLATFORM_COMPATIBILITY.md)).
@@ -33,6 +33,13 @@ light, dark and system themes.
   extension (same code on both sides), lists paired extensions and revokes
   them. Started by a browser with the extension's arguments, the executable
   only relays messages (no window). See [apps/extension](../extension).
+* Import (ADR-0012): a NordPass CSV export chosen in the system's file
+  dialog (opened by Rust; the interface never sees the path or the
+  secrets) is read in memory and previewed (new, duplicate, similar, rows
+  that cannot be imported, warnings); exact duplicates are never imported,
+  similar entries only on request; a report follows, with a button that
+  deletes the chosen export. An import waiting for confirmation is dropped
+  on lock. The NordPass mapping is provisional (KNOWN_LIMITATIONS).
 * Settings: language, theme, auto-lock delay, clipboard delay, master
   password change, recovery key replacement, information about the vault.
 
@@ -55,12 +62,17 @@ VITE_LK_MOCK=1 npm run dev  # the interface alone in a browser, scripted back en
 The scripted back end (`src/api/mock.ts`) exists for the browser preview and
 the UI tests only; it is never bundled in a Tauri build (checked: the
 production bundle does not contain it). URL parameters:
-`?state=fresh|locked|unlocked&registered=1&lang=fr|en&theme=light|dark`;
+`?state=fresh|locked|unlocked&registered=1&lang=fr|en&theme=light|dark`,
+`&import=cancel|wrong_format` (closed file dialog, or a file that is not a
+NordPass export; otherwise the dialog returns a scripted fake export);
 the sample vault's master password is `correct horse battery staple`.
 
 `LK_DESKTOP_DATA_DIR` relocates the vault and the settings (tests, portable
 use); otherwise they live in the platform's application data directory
-(identifier `app.lastkeys.desktop`, provisional).
+(identifier `app.lastkeys.desktop`, confirmed by the owner on 2026-11-28).
+`LK_DESKTOP_IMPORT_FILE` makes the Import screen read that file instead of
+showing the file dialog; it exists for the WebDriver scenario, which cannot
+drive a native dialog.
 
 ## Test
 
@@ -85,6 +97,6 @@ Installers are not signed yet (release pipeline, Phase 8).
 ## Not yet
 
 Locking on system sleep or session lock, biometric unlock and hardware key
-storage (M7), NordPass import (M6),
+storage (M7), Bitwarden, 1Password and generic CSV import,
 attachments (M12), single-instance enforcement, signed installers and
 automatic updates.

@@ -5,7 +5,8 @@
 // URL parameters: ?state=fresh|locked|unlocked (default fresh),
 // &registered=1, &lang=fr|en, &theme=light|dark, &bridge=1 (browser
 // integration on, one paired extension), &pairing=1 (a pairing request is
-// waiting).
+// waiting), &import=cancel|wrong_format (the file dialog is closed, or the
+// chosen file is not a NordPass export).
 
 import type { Backend } from "./backend";
 import type {
@@ -14,11 +15,16 @@ import type {
   ContentView,
   DeviceView,
   Field,
+  ImportIssue,
+  ImportLoaded,
+  ImportMatch,
+  ImportReport,
   ItemDraft,
   ItemKind,
   ItemSummary,
   ItemView,
   PairingRequestView,
+  PreviewEntry,
   SecretChange,
   Settings,
   SyncSummary,
@@ -84,6 +90,53 @@ function apply(change: SecretChange, current: string | undefined): string | unde
   if (change.op === "clear") return undefined;
   return change.value === "" ? undefined : change.value;
 }
+
+/** The scripted NordPass export (fake data) of the mock file dialog. */
+interface ExportEntry {
+  line: number;
+  title: string;
+  folder: string | null;
+  /** Same value = same content (exact duplicate). */
+  content: string;
+  /** Same value = same site and username, same card… (similar). */
+  similar: string;
+  content_view: ContentView;
+  secrets: Partial<Secrets>;
+  notes?: string;
+}
+
+const loginView = (username: string, url: string): ContentView => ({
+  type: "login",
+  username,
+  hasPassword: true,
+  urls: [url],
+  hasTotp: false,
+  backupCodes: 0,
+});
+
+const MOCK_EXPORT: ExportEntry[] = [
+  { line: 2, title: "GitHub", folder: null, content: "github-new", similar: "login:github.com:amartin", content_view: loginView("amartin", "https://github.com/login"), secrets: { password: "gh-new-password" } },
+  { line: 3, title: "Forum Linux", folder: "Loisirs", content: "forum", similar: "login:forum.example.org:alice", content_view: loginView("alice", "https://forum.example.org/"), secrets: { password: "forum-pw" } },
+  { line: 4, title: "Netflix", folder: "Loisirs", content: "netflix", similar: "login:www.netflix.com:alice@example.org", content_view: loginView("alice@example.org", "https://www.netflix.com/"), secrets: { password: "netflix-pw" } },
+  { line: 5, title: "Netflix", folder: "Loisirs", content: "netflix", similar: "login:www.netflix.com:alice@example.org", content_view: loginView("alice@example.org", "https://www.netflix.com/"), secrets: { password: "netflix-pw" } },
+  {
+    line: 6, title: "Visa Premier", folder: "Finance", content: "visa", similar: "card:4242",
+    content_view: { type: "payment_card", cardholderName: "Alice Martin", hasNumber: true, numberLast4: "4242", expiryMonth: 9, expiryYear: 2028, hasSecurityCode: true, hasPin: false, billingAddress: null },
+    secrets: { cardNumber: "4242424242424242", securityCode: "123" },
+  },
+  { line: 7, title: "Code Wi-Fi", folder: null, content: "wifi", similar: "note:code wi-fi", content_view: { type: "secure_note" }, secrets: {}, notes: "Réseau : Maison\nClé : exemple-de-cle" },
+  {
+    line: 10, title: "Alice Martin", folder: null, content: "identity", similar: "identity:alice@example.org",
+    content_view: { type: "identity", honorific: null, firstName: "Alice", middleName: null, lastName: "Martin", birthDate: null, email: "alice@example.org", phone: null, company: null, address: null, documents: [] },
+    secrets: {},
+  },
+];
+
+const MOCK_ISSUES: ImportIssue[] = [
+  { line: 4, code: "kept_as_custom_field", field: "totp" },
+  { line: 11, code: "folder_row" },
+  { line: 12, code: "unknown_type" },
+];
 
 function seed(): Rec[] {
   const t = now();
@@ -396,6 +449,54 @@ export function createMockBackend(): Backend {
     { id: "d0000004-0000-4000-8000-000000000004", name: "Ancien téléphone", platform: "ios", status: "revoked", enrolledAt: now() - 300 * 86_400, lastSeen: now() - 200 * 86_400 },
   ];
 
+  // Import: the pending export and the file chosen in the dialog.
+  let pendingImport = false;
+  let chosenFile = false;
+  const importedContent = new Map<string, string>();
+
+  const similarKey = (r: Rec): string | null => {
+    const c = r.content;
+    if (c.type === "login") {
+      const host = c.urls[0] ? hostOf(c.urls[0]) : null;
+      return host ? `login:${host}:${(c.username ?? "").toLowerCase()}` : null;
+    }
+    if (c.type === "payment_card") return c.numberLast4 ? `card:${c.numberLast4}` : null;
+    if (c.type === "secure_note") return `note:${r.title.toLowerCase()}`;
+    return null;
+  };
+
+  const importStatuses = (): PreviewEntry[] => {
+    const seenContent = new Map<string, number>();
+    const seenSimilar = new Map<string, ImportMatch>();
+    for (const r of items) {
+      const key = similarKey(r);
+      if (key && !seenSimilar.has(key)) seenSimilar.set(key, { in: "vault", id: r.id, title: r.title });
+    }
+    return MOCK_EXPORT.map((e) => {
+      let status: PreviewEntry["status"] = "new";
+      let match: ImportMatch | null = null;
+      const imported = importedContent.get(e.content);
+      const inVault = imported ? items.find((r) => r.id === imported) : undefined;
+      const earlier = seenContent.get(e.content);
+      if (inVault) {
+        status = "duplicate";
+        match = { in: "vault", id: inVault.id, title: inVault.title };
+      } else if (earlier !== undefined) {
+        status = "duplicate";
+        match = { in: "file", line: earlier };
+      } else if (seenSimilar.has(e.similar)) {
+        status = "similar";
+        match = seenSimilar.get(e.similar) ?? null;
+      }
+      if (!seenContent.has(e.content)) seenContent.set(e.content, e.line);
+      if (!seenSimilar.has(e.similar)) seenSimilar.set(e.similar, { in: "file", line: e.line });
+      const c = e.content_view;
+      const subtitle =
+        c.type === "login" ? c.username : c.type === "payment_card" ? `•••• ${c.numberLast4 ?? ""}` : c.type === "identity" ? "alice@example.org" : null;
+      return { line: e.line, kind: c.type, title: e.title, subtitle, folder: e.folder, status, match };
+    });
+  };
+
   const requireUnlocked = () => {
     if (!unlocked) throw fail("locked");
   };
@@ -425,6 +526,8 @@ export function createMockBackend(): Backend {
     async touch() {},
     async lock() {
       unlocked = false;
+      pendingImport = false;
+      chosenFile = false;
     },
     async createVault(pw, confirmation, name) {
       await delay(400);
@@ -664,6 +767,86 @@ export function createMockBackend(): Backend {
       pairingClosedListeners.add(callback);
       return () => pairingClosedListeners.delete(callback);
     },
+    async importPickFile(): Promise<ImportLoaded | null> {
+      requireUnlocked();
+      await delay(200);
+      const mode = params.get("import");
+      if (mode === "cancel") return null;
+      pendingImport = false;
+      chosenFile = false;
+      if (mode === "wrong_format") throw fail("import_wrong_format", "missing columns: name");
+      const entries = importStatuses();
+      pendingImport = true;
+      chosenFile = true;
+      const count = (status: PreviewEntry["status"]) => entries.filter((e) => e.status === status).length;
+      return {
+        fileName: "nordpass_export.csv",
+        preview: {
+          source: "nord_pass",
+          entries,
+          issues: MOCK_ISSUES.map((i) => ({ ...i })),
+          ignoredColumns: ["date_created"],
+          folders: ["Finance", "Loisirs"],
+          counts: { new: count("new"), duplicates: count("duplicate"), similar: count("similar"), failed: 1, warnings: 1 },
+        },
+      };
+    },
+    async importCommit(includeSimilar): Promise<ImportReport> {
+      requireUnlocked();
+      if (!pendingImport) throw fail("not_found", "no import is waiting");
+      pendingImport = false;
+      await delay(300);
+      const report: ImportReport = {
+        imported: { logins: 0, notes: 0, cards: 0, identities: 0 },
+        skippedDuplicates: 0,
+        skippedSimilar: 0,
+        failed: 1,
+        issues: MOCK_ISSUES.map((i) => ({ ...i })),
+      };
+      const statuses = importStatuses();
+      MOCK_EXPORT.forEach((e, i) => {
+        const status = statuses[i]?.status;
+        if (status === "duplicate") {
+          report.skippedDuplicates += 1;
+          return;
+        }
+        if (status === "similar" && !includeSimilar) {
+          report.skippedSimilar += 1;
+          return;
+        }
+        const at = now();
+        const rec: Rec = {
+          id: uuid(),
+          title: e.title,
+          favorite: false,
+          folder: e.folder,
+          tags: [],
+          notes: e.notes,
+          customFields: e.line === 4 ? [{ name: "TOTP", kind: "hidden", value: "not-a-valid-secret" }] : [],
+          createdAt: at,
+          updatedAt: at,
+          history: [],
+          content: structuredClone(e.content_view),
+          secrets: { backupCodes: [], documentNumbers: [], ...e.secrets },
+        };
+        items.push(rec);
+        importedContent.set(e.content, rec.id);
+        const kind = rec.content.type;
+        if (kind === "login") report.imported.logins += 1;
+        else if (kind === "secure_note") report.imported.notes += 1;
+        else if (kind === "payment_card") report.imported.cards += 1;
+        else report.imported.identities += 1;
+      });
+      changeListeners.forEach((l) => l());
+      return report;
+    },
+    async importCancel() {
+      pendingImport = false;
+    },
+    async importDeleteFile() {
+      if (!chosenFile) throw fail("not_found", "no export file was chosen");
+      chosenFile = false;
+    },
   };
 
   // Test hooks: a browser extension asks to pair; a login saved from a
@@ -694,6 +877,8 @@ export function createMockBackend(): Backend {
   // Test hook: simulate the auto-lock timer.
   (window as unknown as { __lkMockAutoLock?: () => void }).__lkMockAutoLock = () => {
     unlocked = false;
+    pendingImport = false;
+    chosenFile = false;
     lockListeners.forEach((l) => l());
   };
 

@@ -19,5 +19,6 @@ Statuses: **Proposed** (awaiting owner approval) · **Accepted** · **Superseded
 | [0009](0009-server-stack.md) | Server technology stack | Accepted |
 | [0010](0010-desktop-application.md) | Desktop application stack and security model | Accepted |
 | [0011](0011-browser-extension.md) | Browser extension connected to the desktop application | Accepted |
+| [0012](0012-import.md) | Importing from other password managers (NordPass first) | Accepted (NordPass mapping provisional, D-2) |
 
 Template: copy `0000-template.md`.

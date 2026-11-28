@@ -24,17 +24,54 @@ struct SchemaProbe {
     schema: u16,
 }
 
-/// Validates and serializes an item. The buffer is zeroized on drop.
+/// Sink for a plaintext being serialized. Its buffer is wiped when dropped
+/// and each time it grows (a reallocation would release the old buffer
+/// without wiping it), and it never grows beyond `limit`.
+struct WipingWriter {
+    buf: Zeroizing<Vec<u8>>,
+    limit: usize,
+}
+
+impl std::io::Write for WipingWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let needed = self.buf.len().saturating_add(data.len());
+        if needed > self.limit {
+            return Err(std::io::Error::other("the item is too large"));
+        }
+        if needed > self.buf.capacity() {
+            let capacity = needed
+                .max(self.buf.capacity().saturating_mul(2))
+                .min(self.limit);
+            let mut grown = Zeroizing::new(Vec::with_capacity(capacity));
+            grown.extend_from_slice(&self.buf);
+            // The previous buffer is wiped as it is dropped here.
+            self.buf = grown;
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Validates and serializes an item. The buffer is zeroized on drop, and no
+/// partial copy is left behind while it is built.
 ///
 /// # Errors
 /// Validation errors, or [`VaultError::TooLarge`].
 pub fn encode(item: &ItemData) -> Result<Zeroizing<Vec<u8>>> {
     item.validate()?;
-    let bytes = Zeroizing::new(serde_json::to_vec(item).map_err(|_| VaultError::Corrupted)?);
-    if bytes.len() > MAX_ITEM_BYTES {
-        return Err(VaultError::TooLarge);
+    let mut writer = WipingWriter {
+        buf: Zeroizing::new(Vec::with_capacity(4096)),
+        limit: MAX_ITEM_BYTES,
+    };
+    match serde_json::to_writer(&mut writer, item) {
+        Ok(()) => Ok(writer.buf),
+        Err(e) if e.is_io() => Err(VaultError::TooLarge),
+        Err(_) => Err(VaultError::Corrupted),
     }
-    Ok(bytes)
 }
 
 /// Parses and validates a serialized item.

@@ -6,6 +6,34 @@ semantic versioning once releases begin.
 
 ## [Unreleased]
 
+### Added — M6: NordPass import (2026-11-28)
+- ADR-0012: import pipeline (read in memory, parse, preview, confirm,
+  encrypt each item, report), duplicate policy and desktop file access.
+- `lk-import`: export read into one wiped buffer (no temporary file, 16 MiB
+  limit), strict RFC 4180 CSV reader with wiped field buffers, NordPass
+  mapping (**provisional** until checked against a fake-data export, AUDIT
+  D-2) with column aliases, type inference, folders kept, values the vault
+  refuses kept as custom fields, issues reported by line as codes only;
+  fuzz target `import_nordpass`.
+- `lk-client`: import preview without secrets (new, duplicate, similar; in
+  the vault or earlier in the file), saving with a report; exact duplicates
+  are never imported, similar entries only on request.
+- CLI: `lk import nordpass <file> [--dry-run] [--include-similar]`.
+- Desktop: Import screen (French and English) with the native file dialog
+  opened by Rust (`tauri-plugin-dialog`, no JavaScript command granted),
+  preview, option for similar entries, report, deletion of the chosen
+  export; the pending import is dropped on lock; error codes `import_*`.
+- Tests: CSV and mapping unit tests, properties, client import tests, CLI
+  end to end, desktop back end, Vitest, Playwright, and the real-application
+  WebDriver scenario (import, duplicates, deletion of the file, no
+  plaintext on disk, synchronization).
+
+### Changed — M6
+- Item encoding (`lk-vault`) serializes into a buffer wiped each time it
+  grows, so no partial copy of an item's plaintext is left in freed memory.
+- AUDIT decision 11 resolved: application identifier `app.lastkeys.desktop`
+  confirmed; decision 12 added (extension IDs and store publication).
+
 ### Added — M5: browser extension connected to the desktop (2026-11-27)
 - ADR-0011: the extension asks the running desktop application through
   native messaging; no key, no decryption and no vault in the browser;

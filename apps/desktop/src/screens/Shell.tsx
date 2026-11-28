@@ -10,6 +10,7 @@ import { useI18n, type MessageKey } from "../i18n";
 import { errorKey, useApp } from "../state/app";
 import { Devices } from "./Devices";
 import { Generator } from "./Generator";
+import { Import } from "./Import";
 import { SettingsPage } from "./SettingsPage";
 import { VaultView } from "./VaultView";
 
@@ -18,6 +19,7 @@ export type Filter = "all" | "favorites" | ItemKind;
 export type View =
   | { kind: "vault"; filter: Filter }
   | { kind: "generator" }
+  | { kind: "import" }
   | { kind: "devices" }
   | { kind: "settings" };
 
@@ -244,6 +246,16 @@ export function Shell() {
         <button
           type="button"
           className="nav-item"
+          aria-current={view.kind === "import" ? "page" : undefined}
+          onClick={() => setView({ kind: "import" })}
+          title={t("nav.import")}
+        >
+          <Icon name="import" />
+          <span className="label">{t("nav.import")}</span>
+        </button>
+        <button
+          type="button"
+          className="nav-item"
           aria-current={view.kind === "devices" ? "page" : undefined}
           onClick={() => setView({ kind: "devices" })}
           title={t("nav.devices")}
@@ -278,6 +290,8 @@ export function Shell() {
           />
         ) : view.kind === "generator" ? (
           <Generator />
+        ) : view.kind === "import" ? (
+          <Import onOpenVault={() => setView({ kind: "vault", filter: "all" })} />
         ) : view.kind === "devices" ? (
           <Devices sync={sync} onOpenSettings={() => setView({ kind: "settings" })} />
         ) : (

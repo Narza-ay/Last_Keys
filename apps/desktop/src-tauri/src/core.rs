@@ -7,8 +7,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lk_client::{
     AutofillCandidate, AutofillCredentials, Credential, DeviceId, DeviceView, Field, FillTarget,
-    ItemDraft, ItemId, ItemSummary, ItemView, MasterPassword, Platform, RecoveryKey, SaveProposal,
-    SyncSummary, TotpView, Vault, VaultInfo, Zeroizing,
+    ImportError, ImportOptions, ImportPreview, ImportReport, ItemDraft, ItemId, ItemSummary,
+    ItemView, MasterPassword, Parsed, Platform, RecoveryKey, SaveProposal, Source, SyncSummary,
+    TotpView, Vault, VaultInfo, Zeroizing,
 };
 use lk_generator::{PassphrasePolicy, PasswordPolicy, StrengthLevel};
 use serde::{Deserialize, Serialize};
@@ -193,6 +194,36 @@ const AUTOFILL_PASSWORD: PasswordOptions = PasswordOptions {
     exclude_ambiguous: false,
 };
 
+/// An export read from disk and waiting for the user's decision. Its
+/// items stay in Rust (wiped when dropped) and are dropped on lock.
+struct PendingImport {
+    parsed: Parsed,
+}
+
+/// What the import screen shows once a file is read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLoaded {
+    /// Name of the file (without its directory).
+    pub file_name: String,
+    /// What the import would do.
+    pub preview: ImportPreview,
+}
+
+fn import_error(e: &ImportError) -> UiError {
+    let kind = match e {
+        ImportError::TooLarge => "import_too_large",
+        ImportError::NotText => "import_not_text",
+        ImportError::Csv(_) => "import_invalid_csv",
+        ImportError::MissingColumns(_) => "import_wrong_format",
+        ImportError::TooManyEntries => "import_too_many",
+        ImportError::Empty => "import_empty",
+        // Variants added later read as "this is not that format".
+        _ => "import_wrong_format",
+    };
+    UiError::new(kind, e.to_string())
+}
+
 /// The desktop back end.
 pub struct DesktopCore {
     paths: Paths,
@@ -202,6 +233,10 @@ pub struct DesktopCore {
     last_activity: Instant,
     clipboard: ClipboardGuard,
     observer: Option<Observer>,
+    pending_import: Option<PendingImport>,
+    /// The export last chosen in the file dialog: the only file the user
+    /// can ask the application to delete.
+    import_file: Option<PathBuf>,
 }
 
 impl DesktopCore {
@@ -222,6 +257,8 @@ impl DesktopCore {
             last_activity: now,
             clipboard: ClipboardGuard::new(clipboard),
             observer: None,
+            pending_import: None,
+            import_file: None,
         }
     }
 
@@ -316,6 +353,8 @@ impl DesktopCore {
     /// Locks: the vault is dropped (keys zeroized) and a copied secret is
     /// removed from the clipboard.
     pub fn lock(&mut self) {
+        self.pending_import = None;
+        self.import_file = None;
         let was_unlocked = self.vault.take().is_some();
         self.clipboard.clear_if_ours();
         if was_unlocked {
@@ -650,6 +689,79 @@ impl DesktopCore {
         let generated = self.generate_password(&AUTOFILL_PASSWORD)?;
         self.touch(now);
         Ok(Zeroizing::new(generated.value))
+    }
+
+    // ------------------------------------------------ import (ADR-0012)
+
+    /// Reads an export chosen in the file dialog (in memory only) and
+    /// returns what importing it would do.
+    ///
+    /// # Errors
+    /// `locked`; `import_unreadable` when the file cannot be read;
+    /// `import_wrong_format`, `import_invalid_csv`, `import_not_text`,
+    /// `import_too_large`, `import_too_many`, `import_empty`.
+    pub fn import_load(&mut self, source: Source, path: &Path) -> UiResult<ImportLoaded> {
+        self.vault()?;
+        self.pending_import = None;
+        self.import_file = None;
+        let bytes = lk_import::read_file(path).map_err(|e| {
+            // A file over the size limit is refused before it is read.
+            match e.get_ref().and_then(|i| i.downcast_ref::<ImportError>()) {
+                Some(inner) => import_error(inner),
+                None => UiError::new("import_unreadable", "the file cannot be read"),
+            }
+        })?;
+        let parsed = lk_import::parse(source, &bytes, unix_now()).map_err(|e| import_error(&e))?;
+        drop(bytes);
+        let preview = self.vault()?.import_preview(&parsed)?;
+        self.pending_import = Some(PendingImport { parsed });
+        self.import_file = Some(path.to_owned());
+        Ok(ImportLoaded {
+            file_name: path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            preview,
+        })
+    }
+
+    /// Saves the pending import.
+    ///
+    /// # Errors
+    /// `locked`; `not_found` when nothing is pending; store errors.
+    pub fn import_commit(&mut self, include_similar: bool, now: Instant) -> UiResult<ImportReport> {
+        self.vault()?;
+        let pending = self
+            .pending_import
+            .take()
+            .ok_or_else(|| UiError::new("not_found", "no import is waiting"))?;
+        let report = self.vault_mut()?.import_items(
+            pending.parsed,
+            ImportOptions { include_similar },
+            unix_now(),
+        )?;
+        self.touch(now);
+        self.notify(VaultEvent::Changed);
+        Ok(report)
+    }
+
+    /// Drops the pending import.
+    pub fn import_cancel(&mut self) {
+        self.pending_import = None;
+    }
+
+    /// Deletes the export last chosen in the file dialog (never a path sent
+    /// by the interface).
+    ///
+    /// # Errors
+    /// `not_found` when no file was chosen; `import_not_deleted` when it
+    /// cannot be deleted.
+    pub fn import_delete_file(&mut self) -> UiResult<()> {
+        let path = self
+            .import_file
+            .take()
+            .ok_or_else(|| UiError::new("not_found", "no export file was chosen"))?;
+        std::fs::remove_file(&path)
+            .map_err(|_| UiError::new("import_not_deleted", "the file cannot be deleted"))
     }
 
     // ---------------------------------------------------------- account

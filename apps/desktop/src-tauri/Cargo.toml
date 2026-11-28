@@ -22,7 +22,9 @@ tauri-build.workspace = true
 lk-bridge.workspace = true
 lk-client.workspace = true
 lk-generator.workspace = true
+lk-import.workspace = true
 tauri.workspace = true
+tauri-plugin-dialog.workspace = true
 arboard.workspace = true
 dirs.workspace = true
 serde = { workspace = true, features = ["std"] }

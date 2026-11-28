@@ -12,16 +12,20 @@ lk-auth.workspace = true
 lk-autofill.workspace = true
 lk-core.workspace = true
 lk-crypto.workspace = true
+lk-import.workspace = true
 lk-protocol.workspace = true
 lk-store.workspace = true
 lk-sync.workspace = true
 lk-totp.workspace = true
 lk-vault.workspace = true
 serde.workspace = true
+serde_json = { workspace = true, features = ["std"] }
+sha2.workspace = true
 thiserror.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+lk-import.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 tempfile.workspace = true
 

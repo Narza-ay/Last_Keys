@@ -522,8 +522,20 @@ dependencies = [
  "libfuzzer-sys",
  "lk-core",
  "lk-crypto",
+ "lk-import",
  "lk-vault",
  "serde_json",
+]
+
+[[package]]
+name = "lk-import"
+version = "0.1.0"
+dependencies = [
+ "lk-vault",
+ "serde",
+ "thiserror",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

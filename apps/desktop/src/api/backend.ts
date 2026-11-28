@@ -11,6 +11,9 @@ import type {
   DeviceView,
   Field,
   GeneratedView,
+  ImportLoaded,
+  ImportReport,
+  ImportSource,
   ItemDraft,
   ItemSummary,
   ItemView,
@@ -65,6 +68,15 @@ export interface Backend {
   onPairingRequest(callback: (request: PairingRequestView) => void): Promise<() => void>;
   /** Called when a pairing request ends (answered, expired or cancelled). */
   onPairingClosed(callback: (id: number) => void): Promise<() => void>;
+  /**
+   * Shows the native file dialog (opened by Rust) and returns the preview of
+   * the chosen export, or null when the dialog is closed.
+   */
+  importPickFile(source: ImportSource, title: string): Promise<ImportLoaded | null>;
+  importCommit(includeSimilar: boolean): Promise<ImportReport>;
+  importCancel(): Promise<void>;
+  /** Deletes the export chosen in the dialog (never a path from the UI). */
+  importDeleteFile(): Promise<void>;
 }
 
 export const tauriBackend: Backend = {
@@ -109,6 +121,10 @@ export const tauriBackend: Backend = {
   onPairingRequest: (callback) =>
     listen<PairingRequestView>("bridge-pairing", (event) => callback(event.payload)),
   onPairingClosed: (callback) => listen<number>("bridge-pairing-closed", (event) => callback(event.payload)),
+  importPickFile: (source, title) => invoke("import_pick_file", { source, title }),
+  importCommit: (includeSimilar) => invoke("import_commit", { includeSimilar }),
+  importCancel: () => invoke("import_cancel"),
+  importDeleteFile: () => invoke("import_delete_file"),
 };
 
 /** The back end of this build. */

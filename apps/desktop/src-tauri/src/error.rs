@@ -8,7 +8,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct UiError {
     /// Stable code: an `lk_client::ErrorKind` value, or one of `locked`,
-    /// `invalid_setting`, `clipboard`, `internal`.
+    /// `invalid_setting`, `clipboard`, `internal`, `import_*`.
     pub kind: String,
     /// English description without secrets.
     pub message: String,
@@ -66,6 +66,14 @@ mod tests {
         "internal",
         "invalid_input",
         "invalid_recovery_key",
+        "import_unreadable",
+        "import_too_large",
+        "import_not_text",
+        "import_invalid_csv",
+        "import_wrong_format",
+        "import_too_many",
+        "import_empty",
+        "import_not_deleted",
     ];
 
     #[test]

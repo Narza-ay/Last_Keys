@@ -37,6 +37,16 @@ forms of the pages visited to detect login fields; it reports nothing about
 them except, to the desktop and only on submission, the submitted username
 and password. No analytics, no remote code.
 
+## Import
+
+An export from another password manager (NordPass today) is read on the
+device only, in memory, and never sent anywhere (ADR-0012). Each imported
+entry is encrypted as it is saved and then synchronizes like any other
+item. Last Keys does not copy the export file and creates no temporary
+file; the file itself stays where the user saved it until they delete it
+(the desktop application offers to delete it after the import, and says
+that a deleted file may still be recoverable from an SSD or a backup).
+
 ## Hosting
 
 Official cloud: European Union, preferably France (decision 4). Third-party

@@ -6,12 +6,15 @@ Last Keys is a premium, cross-platform password manager and digital identity
 vault with end-to-end encryption, independent device identities, offline use,
 cloud, self-hosted and peer-to-peer synchronization.
 
-> **Project status — milestone M4 (2026-11-26).** The cryptographic core,
+> **Project status — milestone M6 (2026-11-28).** The cryptographic core,
 > the synchronization server (self-hostable with Docker Compose), the `lk`
-> command-line client and the **desktop application** (Tauri, French and
-> English) work end to end. The desktop app is tested on Linux; Windows and
-> macOS installers are built by CI but not yet tested on real machines. See
-> the [roadmap](ROADMAP.md) and the [known limitations](docs/KNOWN_LIMITATIONS.md).
+> command-line client, the **desktop application** (Tauri, French and
+> English), the **browser extension** connected to it and the **NordPass
+> import** work end to end. The NordPass column mapping is provisional until
+> it is checked against a real export with fake data. The desktop app and the
+> extension are tested on Linux (Chromium); Windows and macOS installers are
+> built by CI but not yet tested on real machines. See the
+> [roadmap](ROADMAP.md) and the [known limitations](docs/KNOWN_LIMITATIONS.md).
 
 ## What exists today
 
@@ -30,7 +33,8 @@ cloud, self-hosted and peer-to-peer synchronization.
 | `crates/lk-client` — application layer shared by every client | ✅ implemented, tested |
 | `crates/lk-autofill` — which login may be used on which web page (Public Suffix List, punycode, ports) | ✅ implemented, tested |
 | `crates/lk-bridge` — browser bridge protocol: frames, pairing, mutual authentication, native messaging manifests | ✅ implemented, tested |
-| `apps/desktop` — desktop application (Tauri 2, React), FR/EN, light/dark themes, browser bridge | ✅ Linux tested end to end; Windows/macOS built by CI |
+| `crates/lk-import` — importers: export read in wiped memory, strict CSV reader, NordPass mapping | ✅ implemented, tested, fuzzed; NordPass mapping provisional (needs a fake-data export) |
+| `apps/desktop` — desktop application (Tauri 2, React), FR/EN, light/dark themes, browser bridge, import | ✅ Linux tested end to end; Windows/macOS built by CI |
 | `apps/extension` — browser extension (Manifest V3, Chrome/Brave/Firefox) connected to the desktop application | ✅ Chromium on Linux tested end to end; Firefox built, not driven end to end |
 | `apps/cli` — `lk` command-line client (local vault and synchronization) | ✅ implemented, tested end to end |
 | CI: format, Clippy, tests on Linux/Windows/macOS, server tests on PostgreSQL, Compose smoke test, desktop UI and real-app tests, extension tests and builds, autofill end to end, desktop installers, WebAssembly check, dependency policy, docs, nightly fuzzing | ✅ configured |

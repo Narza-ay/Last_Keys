@@ -56,6 +56,9 @@ crates/
   lk-protocol/        ✅ API v1 data types shared by server and clients
   lk-sync/            ✅ client sync engine and typed API client
   lk-client/          ✅ application layer shared by the CLI and the desktop app
+  lk-autofill/        ✅ which stored URL may be used on which page
+  lk-bridge/          ✅ browser bridge protocol (desktop ⇄ extension)
+  lk-import/          ✅ importers (NordPass; mapping provisional, AUDIT D-2)
 fuzz/                 ✅ libFuzzer targets (nightly)
 apps/
   cli/                ✅ `lk` command-line client (local vault + synchronization)
@@ -82,7 +85,7 @@ docs/                 specification, architecture, security, ADRs, audit
 | `lk-protocol` | M3 | Versioned API data types shared by server and clients | ✅ |
 | `lk-sync` | M3 | Typed API client, account registration and device enrollment, sync engine (pull/push, conflict copies, rollback detection, full resynchronization) | ✅ |
 | `lk-client` | M4 | Application layer shared by every client: vault lifecycle (create, enroll, unlock), items through edit drafts, view models without secrets, TOTP, account, sync, devices | ✅ |
-| `lk-import` | M6 | NordPass (then Bitwarden, 1Password, CSV) | 📐 |
+| `lk-import` | M6 | Export read in wiped memory, strict CSV reader, NordPass mapping (provisional until AUDIT D-2), issues by line ([ADR-0012](adr/0012-import.md)); Bitwarden, 1Password and CSV later | ✅ (NordPass mapping provisional) |
 | `lk-autofill` | M5 | Which stored URL may be used on which page: Public Suffix List (private section included), punycode, ports, schemes | ✅ |
 | `lk-bridge` | M5 | Browser bridge (ADR-0011): frames, requests, pairing material, mutual authentication, endpoint names, native messaging manifests | ✅ |
 | `lk-wasm` | M13 | `wasm-bindgen` bindings for the web app and the standalone extension mode | 📐 |

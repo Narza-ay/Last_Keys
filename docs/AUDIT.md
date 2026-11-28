@@ -71,7 +71,7 @@ Severity legend:
 | ID | Tension | Severity | Resolution / recommendation |
 |----|---------|----------|-----------------------------|
 | D-1 | Free cloud (decision 5) + unlimited devices (decision 8) + documents/attachments + automatic backups ⇒ unbounded storage and abuse cost. | Decision (blocks cloud launch, Phase 3) | Define free-tier quotas (attachment storage, item count, enrollment rate limits) before opening the official cloud. Unlimited **devices** remains compatible with rate limiting. |
-| D-2 | NordPass importer (decision 12): the exact export schema must be validated against a real export. | Input required (blocks M6) | Provide a NordPass CSV export containing **fake** entries of every type (login, note, card, identity, folder). Never a real export. |
+| D-2 | NordPass importer (decision 12): the exact export schema must be validated against a real export. | Input required (blocks the end of M6) | Provide a NordPass CSV export containing **fake** entries of every type (login, note, card, identity, folder). Never a real export. **M6:** the importer is built with a provisional, isolated mapping (ADR-0012); no compatibility is claimed until this export has been checked. |
 | D-3 | Self-hosting "simple on a NAS" vs PostgreSQL requirement: small ARM NAS have limited RAM. | Resolved | Multi-architecture images (amd64, arm64), documented minimum resources; PostgreSQL stays the only database (one schema for cloud and self-hosted, spec §11.3). |
 | D-4 | Crash reports vs "never collect vault contents": native crash dumps may contain heap memory. | Resolved (design constraint) | Only symbolicated stack traces and error codes; no heap minidumps; scrubbing tests (§3.7). |
 
@@ -102,6 +102,8 @@ listed first.
 | 8 | Free-tier quotas (D-1) | Define before the official cloud opens | Phase 3 (cloud) |
 | 9 | NordPass sample export (D-2) | Owner provides a fake-data export | M6 |
 | 10 | MVP scope ([ROADMAP.md](../ROADMAP.md)) | **Resolved 2026-11-25**: confirmed as proposed (CLI → server/sync → desktop → extension → NordPass import) | — |
+| 11 | Application identifier (fixes the data directory and the native host name) | **Resolved 2026-11-28**: `app.lastkeys.desktop` confirmed by the owner; the native host keeps the same prefix (`app.lastkeys.bridge`) | — |
+| 12 | Browser extension IDs and store publication | Chrome Web Store ID chosen at the first upload; Firefox add-on ID (`browser-extension@lastkeys.app` proposed) fixed for ever once published | Publication |
 
 ---
 
@@ -119,7 +121,7 @@ marked ✅ are already met (with the evidence named); the others are targets.
 | V-C2 | Known-answer tests: HKDF (RFC 5869 A.3), Ed25519 (RFC 8032 §7.1 test 1), Argon2id against the reference C implementation, recovery-key format vectors computed independently. | ✅ unit tests in `lk-crypto` |
 | V-C3 | HPKE interoperability with a second independent implementation (RFC 9180 test vectors run upstream; add our own cross-implementation vector). | ✅ pyhpke/OpenSSL in both directions (regression test + one-off reverse check), M2 |
 | V-C4 | Every single-bit flip and every truncation of an envelope is rejected; parsers never panic. | ✅ exhaustive unit tests + property tests (512 cases each) |
-| V-C5 | Coverage-guided fuzzing of every parser (envelope, sealed message, recovery key, later sync/import parsers): ≥ 1 h per target with no crash before each release; continuous in CI. | ⬜ 5 targets, short runs clean, nightly CI workflow; 1 h campaign before release (see [TESTING.md](TESTING.md)) |
+| V-C5 | Coverage-guided fuzzing of every parser (envelope, sealed message, recovery key, later sync/import parsers): ≥ 1 h per target with no crash before each release; continuous in CI. | ⬜ 6 targets (import added in M6), short runs clean, nightly CI workflow; 1 h campaign before release (see [TESTING.md](TESTING.md)) |
 | V-C6 | Ciphertexts are bound to their location: swapping, moving or relabeling items, vault keys or private keys is detected. | ✅ `lk-core/tests/flows.rs` |
 | V-C7 | Hostile parameters are refused: KDF below the floor (64 MiB, t ≥ 2), substituted public keys, forged device certificates or revocations, transfers to uncertified or revoked devices. | ✅ unit + integration tests |
 | V-C8 | KDF cost: Argon2id unlock p50 ≤ 1 s on the reference low-end Android 10 device and ≤ 2 s in WebAssembly on a mid-range laptop, with memory ≥ 64 MiB. Default parameters fixed from these measurements. | ⬜ server CPU measured (147 ms); device and WASM campaign pending |
@@ -133,7 +135,7 @@ marked ✅ are already met (with the evidence named); the others are targets.
 | V-S1 | No plaintext vault data on disk: canary test (unique strings written to the vault never appear in database files, WAL, temporary files or logs). | ✅ `lk-store` canary test (database + WAL, open and closed) |
 | V-S2 | Crash-safety: killing the process at any point of a write never corrupts the store (transactional writes, recovery test). | ⬜ partial: every mutation is one transaction, rollback tested; process-kill injection pending |
 | V-S3 | Schema migrations are forward-only, tested from every released version. | ⬜ partial: forward-only runner and newer-version guard tested; no release yet |
-| V-S4 | Importers write no plaintext temporary files; malformed input never panics (fuzzed). | ⬜ M6 |
+| V-S4 | Importers write no plaintext temporary files; malformed input never panics (fuzzed). | ✅ NordPass: read in memory into wiped buffers, no temporary file (ADR-0012), property tests and fuzz target `import_nordpass` (950 k runs, no crash); repeat for each later importer |
 | V-S5 | Password generator: uniform symbol distribution (χ² test over 10⁶ draws), policy constraints always satisfied; TOTP passes RFC 6238 vectors. | ✅ `lk-generator` statistics, `lk-totp` vectors |
 
 ### 3.3 Server and synchronization (Phase 3)

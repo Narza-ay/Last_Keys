@@ -62,36 +62,41 @@ fn join_names(parts: &[&Option<String>]) -> Option<String> {
     (!joined.is_empty()).then_some(joined)
 }
 
+/// Secondary line, host of the first URL and TOTP presence of an item.
+pub(crate) fn describe(data: &ItemData) -> (Option<String>, Option<String>, bool) {
+    match &data.content {
+        ItemContent::Login(l) => (
+            l.username.clone().filter(|u| !u.is_empty()),
+            l.urls.first().and_then(|u| host_of(u)),
+            l.totp.is_some(),
+        ),
+        ItemContent::PaymentCard(c) => {
+            let digits = c
+                .number
+                .as_ref()
+                .and_then(last4)
+                .map(|d| format!("•••• {d}"));
+            let name = c.cardholder_name.clone().filter(|n| !n.trim().is_empty());
+            let subtitle = match (name, digits) {
+                (Some(n), Some(d)) => Some(format!("{n} · {d}")),
+                (n, d) => n.or(d),
+            };
+            (subtitle, None, false)
+        }
+        ItemContent::Identity(i) => (
+            join_names(&[&i.first_name, &i.last_name]).or_else(|| i.email.clone()),
+            None,
+            false,
+        ),
+        ItemContent::SecureNote(_) => (None, None, false),
+    }
+}
+
 impl ItemSummary {
     /// Summary of a decrypted item.
     #[must_use]
     pub fn new(id: ItemId, data: &ItemData) -> Self {
-        let (subtitle, host, has_totp) = match &data.content {
-            ItemContent::Login(l) => (
-                l.username.clone().filter(|u| !u.is_empty()),
-                l.urls.first().and_then(|u| host_of(u)),
-                l.totp.is_some(),
-            ),
-            ItemContent::PaymentCard(c) => {
-                let digits = c
-                    .number
-                    .as_ref()
-                    .and_then(last4)
-                    .map(|d| format!("•••• {d}"));
-                let name = c.cardholder_name.clone().filter(|n| !n.trim().is_empty());
-                let subtitle = match (name, digits) {
-                    (Some(n), Some(d)) => Some(format!("{n} · {d}")),
-                    (n, d) => n.or(d),
-                };
-                (subtitle, None, false)
-            }
-            ItemContent::Identity(i) => (
-                join_names(&[&i.first_name, &i.last_name]).or_else(|| i.email.clone()),
-                None,
-                false,
-            ),
-            ItemContent::SecureNote(_) => (None, None, false),
-        };
+        let (subtitle, host, has_totp) = describe(data);
         Self {
             id,
             kind: data.kind(),

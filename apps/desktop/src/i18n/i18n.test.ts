@@ -44,6 +44,8 @@ describe("catalogues", () => {
       "no_totp", "wrong_item_type", "server_rollback", "device_revoked", "network",
       "invalid_server_url", "email_taken", "registration_closed", "rate_limited", "server",
       "corrupted", "internal", "locked", "invalid_setting", "clipboard", "invalid_recovery_key",
+      "import_unreadable", "import_too_large", "import_not_text", "import_invalid_csv",
+      "import_wrong_format", "import_too_many", "import_empty", "import_not_deleted",
     ];
     for (const code of codes) expect(Object.keys(en)).toContain(`error.${code}`);
   });

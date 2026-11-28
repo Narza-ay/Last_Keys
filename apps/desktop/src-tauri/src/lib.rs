@@ -75,6 +75,9 @@ fn lock(state: &Shared) {
 /// Fails if the window cannot be created.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = tauri::Builder::default()
+        // Native file dialog, opened from Rust only (ADR-0012): the main
+        // capability grants none of its JavaScript commands.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = data_dir()?;
             let core = DesktopCore::new(
@@ -162,6 +165,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::set_browser_integration,
             commands::bridge_pairing_decision,
             commands::revoke_browser,
+            commands::import_pick_file,
+            commands::import_commit,
+            commands::import_cancel,
+            commands::import_delete_file,
         ])
         .build(tauri::generate_context!())?;
     app.run(|handle, event| {

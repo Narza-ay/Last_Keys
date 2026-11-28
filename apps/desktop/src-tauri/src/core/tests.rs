@@ -10,10 +10,10 @@
 
 use std::time::{Duration, Instant};
 
-use lk_client::{ContentView, Field, ItemDraft, Platform};
+use lk_client::{ContentView, Field, ItemDraft, Platform, Source};
 use serde_json::json;
 
-use super::{DesktopCore, PassphraseOptions, PasswordOptions, Paths};
+use super::{DesktopCore, PassphraseOptions, PasswordOptions, Paths, VaultEvent};
 use crate::clipboard::MemoryClipboard;
 use crate::settings::{Settings, Theme};
 
@@ -319,4 +319,120 @@ fn generator_and_items() {
     assert_eq!(f.core.get_item(&id).unwrap_err().kind, "not_found");
     assert_eq!(f.core.sync(false).unwrap_err().kind, "not_registered");
     assert_eq!(f.core.devices().unwrap_err().kind, "not_registered");
+}
+
+const EXPORT: &str = "name,url,username,password,note,folder,type\n\
+Forum,https://forum.example.org,alice,pw-forum,,Social,password\n\
+Mail,https://mail.example.net,alice,pw-mail,,,password\n\
+Mail,https://mail.example.net,alice,pw-mail,,,password\n\
+Mail (old),https://mail.example.net,alice,pw-older,,,password\n\
+,,,,,,passkey\n";
+
+#[test]
+fn import_preview_commit_and_report() {
+    let (mut f, _) = created();
+    let file = f._dir.path().join("nordpass.csv");
+    std::fs::write(&file, EXPORT).unwrap();
+    let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&events);
+    f.core
+        .set_observer(Box::new(move |e| seen.lock().unwrap().push(e)));
+
+    let loaded = f.core.import_load(Source::NordPass, &file).unwrap();
+    assert_eq!(loaded.file_name, "nordpass.csv");
+    assert_eq!(loaded.preview.counts.new, 2);
+    assert_eq!(loaded.preview.counts.duplicates, 1);
+    assert_eq!(loaded.preview.counts.similar, 1);
+    assert_eq!(loaded.preview.counts.failed, 1);
+    // Nothing is saved before the user confirms.
+    assert!(f.core.list_items("").unwrap().is_empty());
+    let report = f.core.import_commit(true, f.t0).unwrap();
+    assert_eq!(report.imported.logins, 3);
+    assert_eq!(report.skipped_duplicates, 1);
+    assert_eq!(f.core.list_items("").unwrap().len(), 3);
+    assert_eq!(events.lock().unwrap().as_slice(), [VaultEvent::Changed]);
+    // The pending import is used once.
+    assert_eq!(
+        f.core.import_commit(false, f.t0).unwrap_err().kind,
+        "not_found"
+    );
+
+    // The same file again: only duplicates.
+    let again = f.core.import_load(Source::NordPass, &file).unwrap();
+    assert_eq!(again.preview.counts.new, 0);
+    assert_eq!(again.preview.counts.duplicates, 4);
+    f.core.import_cancel();
+    assert_eq!(
+        f.core.import_commit(false, f.t0).unwrap_err().kind,
+        "not_found"
+    );
+
+    // Only the chosen file can be deleted, once.
+    f.core.import_delete_file().unwrap();
+    assert!(!file.exists());
+    assert_eq!(f.core.import_delete_file().unwrap_err().kind, "not_found");
+}
+
+#[test]
+fn import_is_dropped_on_lock() {
+    let (mut f, _) = created();
+    let file = f._dir.path().join("export.csv");
+    std::fs::write(&file, EXPORT).unwrap();
+    f.core.lock();
+    assert_eq!(
+        f.core
+            .import_load(Source::NordPass, &file)
+            .unwrap_err()
+            .kind,
+        "locked"
+    );
+    f.core.unlock(PASSWORD, f.t0).unwrap();
+    f.core.import_load(Source::NordPass, &file).unwrap();
+    f.core.lock();
+    f.core.unlock(PASSWORD, f.t0).unwrap();
+    assert_eq!(
+        f.core.import_commit(false, f.t0).unwrap_err().kind,
+        "not_found"
+    );
+    assert_eq!(f.core.import_delete_file().unwrap_err().kind, "not_found");
+    assert!(file.exists());
+    assert!(f.core.list_items("").unwrap().is_empty());
+}
+
+#[test]
+fn import_errors() {
+    let (mut f, _) = created();
+    let dir = f._dir.path().to_owned();
+    let mut load = |name: &str, content: Option<&[u8]>| {
+        let path = dir.join(name);
+        if let Some(bytes) = content {
+            std::fs::write(&path, bytes).unwrap();
+        }
+        f.core
+            .import_load(Source::NordPass, &path)
+            .unwrap_err()
+            .kind
+    };
+    assert_eq!(load("missing.csv", None), "import_unreadable");
+    assert_eq!(
+        load("other.csv", Some(b"label,secret\na,b\n")),
+        "import_wrong_format"
+    );
+    assert_eq!(
+        load("binary.csv", Some(&[0xff, 0xfe, 0x00])),
+        "import_not_text"
+    );
+    assert_eq!(
+        load("quote.csv", Some(b"name\n\"open\n")),
+        "import_invalid_csv"
+    );
+    assert_eq!(load("empty.csv", Some(b"")), "import_empty");
+    let big = vec![b'a'; lk_import::MAX_FILE_BYTES + 1];
+    assert_eq!(load("big.csv", Some(&big)), "import_too_large");
+    // A failed load leaves nothing to save or delete.
+    assert_eq!(
+        f.core.import_commit(false, f.t0).unwrap_err().kind,
+        "not_found"
+    );
+    assert_eq!(f.core.import_delete_file().unwrap_err().kind, "not_found");
 }

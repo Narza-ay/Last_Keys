@@ -48,6 +48,18 @@ lk devices                                # list devices, verified with the acco
 lk revoke <device-id>                     # the device loses access at its next request
 ```
 
+Import (the file is read in memory, never copied or sent; the NordPass
+column mapping is provisional, see
+[KNOWN_LIMITATIONS](../../docs/KNOWN_LIMITATIONS.md)):
+
+```bash
+lk import nordpass export.csv --dry-run   # preview: new, duplicate, similar, rows that cannot be imported
+lk import nordpass export.csv             # import new entries (exact duplicates never)
+lk import nordpass export.csv --include-similar   # also entries similar to existing ones, as separate items
+```
+
+Delete the export afterwards: it contains your passwords in clear.
+
 Plain `http://` is refused except to the local machine. Changing the master
 password or rotating the recovery key also updates the server credential.
 

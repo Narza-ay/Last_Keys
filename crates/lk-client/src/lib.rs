@@ -21,6 +21,7 @@
 pub mod autofill;
 pub mod draft;
 mod error;
+pub mod import;
 pub mod vault;
 pub mod view;
 
@@ -29,6 +30,11 @@ pub use draft::{
     ContentDraft, CustomFieldDraft, DocumentDraft, ItemDraft, ListChange, SecretChange,
 };
 pub use error::{ClientError, ErrorKind, Result};
+pub use import::{
+    EntryStatus, ImportOptions, ImportPreview, ImportReport, KindCounts, Match, PreviewCounts,
+    PreviewEntry,
+};
+pub use lk_import::{ImportError, Issue, IssueKind, Parsed, Source};
 pub use vault::{
     Created, Credential, Enrolled, MIN_MASTER_PASSWORD_CHARS, MIN_REFERENCE_CHARS, Vault,
     new_master_password,
@@ -43,3 +49,4 @@ pub use view::{
 pub use lk_autofill::MatchKind;
 pub use lk_core::{DeviceId, ItemId, Platform};
 pub use lk_crypto::{MasterPassword, RecoveryKey, Zeroizing};
+pub use lk_vault::ItemKind;

@@ -31,7 +31,7 @@ monitoring, P2P sync, documents/attachments, web application, telemetry.
 | M3 | Server: OPAQUE authentication, device registry, encrypted sync with change log and conflict handling, revocation enforcement, PostgreSQL, Docker Compose self-hosting, backup/restore | 3 | ✅ Done (phase gate partial: V-Y2, V-Y3, V-Y5, V-Y7 carried over, see the log) |
 | M4 | Desktop app (Tauri 2): unlock, vault browsing/editing, generator, TOTP, devices, settings, FR/EN, light/dark/system | 6 | ✅ Done (Linux tested end to end; Windows/macOS built by CI, not yet run on devices) |
 | M5 | Browser extension (Chrome, Brave, Firefox): login-form detection, safe domain matching, fill, save, generate | 6 | ✅ Done (Linux + Chromium tested end to end; Firefox built, not driven end to end; Brave and Windows/macOS not run) |
-| M6 | NordPass importer (local file, preview, duplicates, report) | 4 | ⬜ |
+| M6 | NordPass importer (local file, preview, duplicates, report) | 4 | 🟡 Implemented and tested (CLI and desktop); the NordPass column mapping awaits the owner's fake-data export (AUDIT D-2) |
 | **v0.1** | **MVP release candidate**: regression suite, security review of M1–M6, deployment docs | 8 (partial) | ⬜ |
 | M7 | Device security: biometrics/PIN local unlock, hardware key stores, pairing verification, key rotation on revocation | 5 | ⬜ |
 | M8 | Mobile apps: Android (Autofill Framework, Credential Manager) and iOS (Credential Provider extension) | 6 | ⬜ |
@@ -152,4 +152,30 @@ Carried over: Firefox driven end to end (needs a WebExtension-capable
 automation), Brave and the Windows/macOS hosts on real machines (manual
 matrix in [TESTING.md](docs/TESTING.md)), store publication and final
 extension IDs (owner decision), in-field suggestions.
-Next: M6 (NordPass importer).
+Owner validated M5 on 2026-11-28 and confirmed the application identifier
+`app.lastkeys.desktop` (AUDIT decision 11).
+
+### M6 — 2026-11-28
+Delivered: ADR-0012, `lk-import` (file read in one wiped buffer, no
+temporary file; strict CSV reader with wiped, hand-grown field buffers;
+provisional NordPass mapping with column aliases, type inference, values
+the vault refuses kept as custom fields, issues by line as codes only;
+limits of 16 MiB and 50 000 entries; fuzz target), import preview and
+saving in `lk-client` (duplicates by content never imported, similar
+entries only on request, re-import idempotent, report per type), `lk import
+nordpass` in the CLI, and the desktop Import screen (native dialog opened by
+Rust, preview without secrets, report, deletion of the chosen export, pending
+import dropped on lock). Item encoding now also wipes its buffer each time
+it grows. V-S4 met for the NordPass importer.
+
+Waiting for the owner: a NordPass CSV export containing **fake** entries of
+every type (login with several URLs and a TOTP secret, secure note with
+several lines, card, personal information, folder), never a real export
+(AUDIT D-2). The mapping is then corrected if needed and the file becomes a
+test fixture (with the owner's permission); only then is compatibility
+claimed and M6 marked done.
+
+Carried over: Bitwarden, 1Password and generic CSV importers (spec IMP-1);
+1 h fuzzing campaign per target before release (V-C5).
+Next: v0.1 release candidate (regression suite, security review of M1–M6,
+deployment docs), once D-2 is closed.

@@ -135,6 +135,26 @@ enum Command {
         /// Device ID or ID prefix (at least 4 characters).
         device: String,
     },
+    /// Import the export of another password manager.
+    #[command(subcommand)]
+    Import(ImportCommand),
+}
+
+#[derive(Subcommand)]
+enum ImportCommand {
+    /// Import a NordPass CSV export (the column mapping is still to be
+    /// confirmed against a real export, see docs/KNOWN_LIMITATIONS.md).
+    Nordpass {
+        /// The exported CSV file (read in memory, never copied).
+        file: PathBuf,
+        /// Show what would be imported, without saving anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Also import entries similar to existing ones (same site and
+        /// username with another password, same card, same title…).
+        #[arg(long)]
+        include_similar: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -317,9 +337,29 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Sync { reset } => session.sync(*reset),
                 Command::Devices => session.devices(),
                 Command::Revoke { device } => session.revoke(device),
+                Command::Import(ImportCommand::Nordpass {
+                    file,
+                    dry_run,
+                    include_similar,
+                }) => session.import(file, *dry_run, *include_similar),
                 Command::Generate(_) | Command::Init { .. } | Command::Login { .. } => Ok(()),
             }
         }
+    }
+}
+
+fn issue_text(kind: &lk_client::IssueKind) -> String {
+    use lk_client::IssueKind;
+    match kind {
+        IssueKind::KeptAsCustomField { field } => {
+            format!("warning: {field} not in the expected format, kept in a custom field")
+        }
+        IssueKind::FolderRow => "folder row (folders come from the entries)".to_owned(),
+        IssueKind::ColumnCount => "error: more fields than the header, not imported".to_owned(),
+        IssueKind::UnknownType => "error: unknown entry type, not imported".to_owned(),
+        IssueKind::EmptyEntry => "error: empty entry, not imported".to_owned(),
+        IssueKind::InvalidEntry { field } => format!("error: invalid {field}, not imported"),
+        _ => "error: not imported".to_owned(),
     }
 }
 
@@ -535,6 +575,76 @@ impl Session {
         eprintln!(
             "Note: data that device already decrypted cannot be erased remotely; \
              key rotation after revocation arrives in a later version."
+        );
+        Ok(())
+    }
+
+    fn import(&mut self, file: &Path, dry_run: bool, include_similar: bool) -> Result<()> {
+        let bytes = lk_import::read_file(file)
+            .map_err(|e| fail(format!("cannot read {}: {e}", file.display())))?;
+        let parsed = lk_import::parse(lk_import::Source::NordPass, &bytes, now())
+            .map_err(|e| fail(format!("not a NordPass CSV export: {e}")))?;
+        drop(bytes);
+        let preview = self.vault.import_preview(&parsed)?;
+        for entry in &preview.entries {
+            let status = match entry.status {
+                lk_client::EntryStatus::New => "new",
+                lk_client::EntryStatus::Duplicate => "duplicate",
+                lk_client::EntryStatus::Similar => "similar",
+            };
+            println!(
+                "line {:<5} {:<10} {:<12} {}{}",
+                entry.line,
+                status,
+                kind_name(entry.kind),
+                entry.title,
+                entry
+                    .folder
+                    .as_deref()
+                    .map_or_else(String::new, |f| format!("  [{f}]"))
+            );
+        }
+        for issue in &preview.issues {
+            println!("line {:<5} {}", issue.line, issue_text(&issue.kind));
+        }
+        if !preview.ignored_columns.is_empty() {
+            println!(
+                "Columns not imported: {}",
+                preview.ignored_columns.join(", ")
+            );
+        }
+        let c = preview.counts;
+        println!(
+            "{} new, {} duplicate(s) never imported, {} similar ({}), {} row(s) that cannot be imported.",
+            c.new,
+            c.duplicates,
+            c.similar,
+            if include_similar {
+                "imported"
+            } else {
+                "skipped; --include-similar imports them"
+            },
+            c.failed
+        );
+        if dry_run {
+            println!("Dry run: nothing was saved.");
+            return Ok(());
+        }
+        let report =
+            self.vault
+                .import_items(parsed, lk_client::ImportOptions { include_similar }, now())?;
+        let i = report.imported;
+        println!(
+            "Imported {} item(s): {} login(s), {} note(s), {} card(s), {} identit(y/ies).",
+            i.total(),
+            i.logins,
+            i.notes,
+            i.cards,
+            i.identities
+        );
+        eprintln!(
+            "The export file contains your passwords in clear: delete it now ({}).",
+            file.display()
         );
         Ok(())
     }

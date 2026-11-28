@@ -2,18 +2,21 @@
 //! one runs the corresponding [`DesktopCore`] method on a blocking thread
 //! (key derivation and network calls must never freeze the window).
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use lk_client::{
-    DeviceId, DeviceView, Field, ItemDraft, ItemId, ItemSummary, ItemView, SyncSummary, TotpView,
-    VaultInfo,
+    DeviceId, DeviceView, Field, ImportReport, ItemDraft, ItemId, ItemSummary, ItemView, Source,
+    SyncSummary, TotpView, VaultInfo,
 };
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::bridge::{BridgeService, BridgeStatus};
 use crate::core::{
-    AppStatus, CopyResult, DesktopCore, GeneratedView, PassphraseOptions, PasswordOptions,
+    AppStatus, CopyResult, DesktopCore, GeneratedView, ImportLoaded, PassphraseOptions,
+    PasswordOptions,
 };
 use crate::error::{UiError, UiResult};
 use crate::settings::Settings;
@@ -21,12 +24,24 @@ use crate::settings::Settings;
 /// Shared back-end state.
 pub type Shared = Arc<Mutex<DesktopCore>>;
 
+/// Environment variable naming the export to read instead of showing the
+/// file dialog. For automated tests only: a native dialog cannot be driven
+/// by WebDriver.
+pub const IMPORT_FILE_ENV: &str = "LK_DESKTOP_IMPORT_FILE";
+
 async fn run<T, F>(state: State<'_, Shared>, work: F) -> UiResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&mut DesktopCore) -> UiResult<T> + Send + 'static,
 {
-    let core = Arc::clone(state.inner());
+    run_on(Arc::clone(state.inner()), work).await
+}
+
+async fn run_on<T, F>(core: Shared, work: F) -> UiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut DesktopCore) -> UiResult<T> + Send + 'static,
+{
     tauri::async_runtime::spawn_blocking(move || {
         let mut core = core.lock().map_err(|_| UiError::internal())?;
         work(&mut core)
@@ -329,4 +344,73 @@ pub async fn revoke_browser(
 ) -> UiResult<BridgeStatus> {
     bridge.context().revoke(&client_id)?;
     Ok(bridge.status().await)
+}
+
+/// Shows the native file dialog (opened by Rust: the web view has no file
+/// access, ADR-0012), then reads the chosen export in memory and returns
+/// the preview. `None` when the user closes the dialog.
+#[tauri::command]
+pub async fn import_pick_file(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    source: Source,
+    title: String,
+) -> UiResult<Option<ImportLoaded>> {
+    let core = Arc::clone(state.inner());
+    // No dialog over a locked vault.
+    run_on(Arc::clone(&core), |c| c.info().map(|_| ())).await?;
+    let path = if let Some(path) = std::env::var_os(IMPORT_FILE_ENV) {
+        Some(PathBuf::from(path))
+    } else {
+        let window = app.get_webview_window("main");
+        let chosen = tauri::async_runtime::spawn_blocking(move || {
+            let mut dialog = app
+                .dialog()
+                .file()
+                .set_title(title)
+                .add_filter("CSV", &["csv"]);
+            if let Some(window) = &window {
+                dialog = dialog.set_parent(window);
+            }
+            dialog.blocking_pick_file()
+        })
+        .await
+        .map_err(|_| UiError::internal())?;
+        chosen
+            .map(tauri_plugin_dialog::FilePath::into_path)
+            .transpose()
+            .map_err(|_| UiError::new("import_unreadable", "the file cannot be read"))?
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    run_on(core, move |c| c.import_load(source, &path).map(Some)).await
+}
+
+/// Saves the pending import.
+#[tauri::command]
+pub async fn import_commit(
+    state: State<'_, Shared>,
+    include_similar: bool,
+) -> UiResult<ImportReport> {
+    run(state, move |c| {
+        c.import_commit(include_similar, Instant::now())
+    })
+    .await
+}
+
+/// Drops the pending import.
+#[tauri::command]
+pub async fn import_cancel(state: State<'_, Shared>) -> UiResult<()> {
+    run(state, |c| {
+        c.import_cancel();
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes the export chosen in the file dialog.
+#[tauri::command]
+pub async fn import_delete_file(state: State<'_, Shared>) -> UiResult<()> {
+    run(state, DesktopCore::import_delete_file).await
 }

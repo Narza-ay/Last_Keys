@@ -7,7 +7,9 @@
 //
 // Environment: LK_APP (application binary), TAURI_DRIVER (tauri-driver path),
 // LK_E2E_SERVER (optional URL of a running lk-server: registration,
-// synchronization and device list are then tested against it).
+// synchronization and device list are then tested against it). The import
+// step sets LK_DESKTOP_IMPORT_FILE: a native file dialog cannot be driven by
+// WebDriver, so the application reads that file instead of showing it.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +36,23 @@ writeFileSync(
   join(dataDir, "settings.json"),
   JSON.stringify({ language: "en", theme: "light", clipboardClearSeconds: 10 }),
 );
+// A NordPass-style export with fake entries (the mapping itself is covered
+// by the lk-import tests).
+const IMPORT_CANARY = "e2e-import-canary-Kp4";
+const importDir = mkdtempSync(join(tmpdir(), "lk-desktop-e2e-import-"));
+const importFile = join(importDir, "e2e-nordpass.csv");
+writeFileSync(
+  importFile,
+  [
+    "name,url,username,password,note,folder,type",
+    `E2E Mail,https://mail.example.net,bob,${IMPORT_CANARY},,Imported,password`,
+    `E2E Mail,https://mail.example.net,bob,${IMPORT_CANARY},,Imported,password`,
+    "Forum,https://forum.example.org,alice,another-password,,,password",
+    'E2E Note,,,,"first line\nsecond line",,note',
+    ",,,,,,passkey",
+    "",
+  ].join("\n"),
+);
 const screenshots = process.env.LK_E2E_SCREENSHOTS;
 if (screenshots) mkdirSync(screenshots, { recursive: true });
 
@@ -44,7 +63,7 @@ function clipboard() {
 }
 
 const driver = spawn(driverBin, ["--port", String(PORT)], {
-  env: { ...process.env, LK_DESKTOP_DATA_DIR: dataDir },
+  env: { ...process.env, LK_DESKTOP_DATA_DIR: dataDir, LK_DESKTOP_IMPORT_FILE: importFile },
   stdio: ["ignore", "inherit", "inherit"],
 });
 
@@ -212,12 +231,35 @@ try {
     console.log("  - server steps skipped (LK_E2E_SERVER not set)");
   }
 
+  await step("import a NordPass export: preview, duplicates, report, file deletion", async () => {
+    await s.click(button("Import"));
+    await s.click(button("Choose the CSV file…"));
+    await s.find("//*[normalize-space(.)='File: e2e-nordpass.csv']", 30_000);
+    const stat = async (label) =>
+      (await s.text(`//div[contains(@class,'stat')][dt[normalize-space(.)='${label}']]/dd`)).trim();
+    const counts = [await stat("New"), await stat("Duplicates"), await stat("Similar"), await stat("Not importable")];
+    if (counts.join(",") !== "2,1,1,1") throw new Error(`unexpected preview counts: ${counts}`);
+    if (!(await s.absent(`//*[contains(text(), '${IMPORT_CANARY}')]`))) throw new Error("secret shown in the preview");
+    await s.screenshot("real-app-import-preview");
+    await s.click(button("Import 2 items"));
+    await s.find("//*[normalize-space(.)='2 items imported.']", 30_000);
+    await s.click(button("Delete e2e-nordpass.csv"));
+    const deadline = Date.now() + 5000;
+    while (existsSync(importFile)) {
+      if (Date.now() > deadline) throw new Error("the export file was not deleted");
+      await sleep(200);
+    }
+    await s.click(button("Open the vault"));
+    await s.find("//li[@role='option'][contains(., 'E2E Mail')]", 30_000);
+    await s.find("//li[@role='option'][contains(., 'E2E Note')]");
+  });
+
   await step("the vault files on disk (database, WAL) contain no plaintext", async () => {
     const files = readdirSync(dataDir).filter((f) => f.startsWith("vault.lkvault"));
     if (!files.includes("vault.lkvault")) throw new Error(`vault file missing: ${files}`);
     for (const file of files) {
       const bytes = readFileSync(join(dataDir, file));
-      for (const secret of [CANARY, "alice", "forum.example.org", MASTER]) {
+      for (const secret of [CANARY, "alice", "forum.example.org", MASTER, IMPORT_CANARY, "mail.example.net"]) {
         if (bytes.includes(Buffer.from(secret))) throw new Error(`"${secret}" found in ${file}`);
       }
     }
@@ -274,4 +316,5 @@ try {
 } finally {
   driver.kill();
   rmSync(dataDir, { recursive: true, force: true });
+  rmSync(importDir, { recursive: true, force: true });
 }

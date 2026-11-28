@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use data_encoding::HEXLOWER;
 use sha2::{Digest, Sha256};
 
-/// Application identifier (provisional, ADR-0010); must equal the
+/// Application identifier (ADR-0010, confirmed 2026-11-28); must equal the
 /// `identifier` of `tauri.conf.json`.
 pub const APP_IDENTIFIER: &str = "app.lastkeys.desktop";
 

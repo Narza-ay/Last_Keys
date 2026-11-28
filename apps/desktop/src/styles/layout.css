@@ -849,6 +849,160 @@
   opacity: 0.6;
 }
 
+/* --------------------------------------------------------------- import */
+
+.import-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.import-source strong {
+  display: block;
+  font-size: var(--text-md);
+  margin-bottom: 2px;
+}
+
+.import-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-2);
+}
+
+.import-file svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.import-file .grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.stat dt {
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.stat dd {
+  order: -1;
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.import-title {
+  overflow-wrap: anywhere;
+}
+
+.import-similar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.import-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.import-note svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--warning);
+}
+
+.problem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.import-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.import-report {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+
+.import-report div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.import-report dt {
+  color: var(--text-2);
+}
+
+.import-report dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-delete {
+  margin-top: var(--space-3);
+}
+
+.import-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.import-actions > .muted {
+  margin-right: auto;
+}
+
+@media (max-width: 860px) {
+  .import-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* ------------------------------------------------------- responsiveness */
 
 @media (max-width: 1000px) {
