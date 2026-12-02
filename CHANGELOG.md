@@ -32,6 +32,10 @@ semantic versioning once releases begin.
   server (V-Y3) with a replay of every push (V-Y2); tests of edits made
   while a request is in flight, of a lock during a pass, of client jobs,
   and of a desktop that stays responsive during a slow synchronization.
+- Server authorization matrix (V-Y5): every authenticated route against
+  missing, malformed, logged-out, expired and revoked-device sessions,
+  every session scope and another account's identifiers; the route list
+  is checked against the router.
 - Store crash-safety test (V-S2): a writer process killed 40 times at
   random points; the store always opens, passes SQLite's integrity check
   and holds an exact prefix of the planned changes.
