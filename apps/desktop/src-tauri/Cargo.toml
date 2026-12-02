@@ -33,6 +33,7 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "sync"] }
 
 [dev-dependencies]
+lk-store.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "process", "sync"] }
 

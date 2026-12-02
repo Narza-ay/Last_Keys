@@ -127,7 +127,12 @@ impl fmt::Debug for SymmetricKey {
 /// authentication protocol consumes can never decrypt vault data
 /// (see `docs/adr/0002-key-hierarchy.md`). The planned server protocol
 /// (OPAQUE, Phase 3) consumes it as its password input.
-#[derive(Zeroize, ZeroizeOnDrop)]
+///
+/// Unlike the encryption keys it can be cloned: a background
+/// synchronization holds its own copy to log in while the vault stays
+/// usable, and the copy can only authenticate, never decrypt. Every copy
+/// is wiped when dropped.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct AuthKey([u8; KEY_LEN]);
 
 impl AuthKey {

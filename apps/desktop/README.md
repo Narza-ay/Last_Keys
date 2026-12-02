@@ -26,6 +26,10 @@ light, dark and system themes.
 * Password and passphrase generator.
 * Registration on a server, automatic synchronization (on unlock, after
   changes, every 5 minutes), full resynchronization after a server restore.
+  A synchronization never blocks the window: its network requests run
+  without holding the vault, and its local steps re-read what they decide
+  on, so an item edited meanwhile is never overwritten (it is merged or
+  pushed next). Locking stops a running synchronization; nothing is lost.
 * Devices of the account, verified with the account key; revocation.
 * Browser extension (ADR-0011): when "Allow the browser extension" is on,
   the application registers its native messaging host with Chrome, Chromium,

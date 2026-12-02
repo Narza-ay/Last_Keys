@@ -124,7 +124,7 @@ for the three systems.
 
 Carried over: run the Windows and macOS builds on real devices; lock on
 system sleep/session lock (V-A4); automated accessibility audit (V-U2);
-network calls outside the vault lock; signed installers and updates
+network calls outside the vault lock (done in the v0.1 work, 2026-12-02); signed installers and updates
 (Phase 8); bundle identifier to confirm with the product domain.
 
 ### M5 — 2026-11-27

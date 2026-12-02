@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lk_client::{
-    AutofillCandidate, AutofillCredentials, Credential, DeviceId, DeviceView, Field, FillTarget,
+    AutofillCandidate, AutofillCredentials, Credential, DeviceId, DevicesJob, Field, FillTarget,
     ImportError, ImportOptions, ImportPreview, ImportReport, ItemDraft, ItemId, ItemSummary,
-    ItemView, MasterPassword, Parsed, Platform, RecoveryKey, SaveProposal, Source, SyncSummary,
-    TotpView, Vault, VaultInfo, Zeroizing,
+    ItemView, MasterPassword, Parsed, Platform, RecoveryKey, RevokeJob, SaveProposal, Source,
+    SyncJob, TotpView, Vault, VaultInfo, Zeroizing,
 };
 use lk_generator::{PassphrasePolicy, PasswordPolicy, StrengthLevel};
 use serde::{Deserialize, Serialize};
@@ -805,42 +805,50 @@ impl DesktopCore {
     }
 
     // ----------------------------------------------------------- server
+    //
+    // Network requests run without this back end's lock (see
+    // `crate::background`): these methods only prepare them.
 
-    /// Registers the account on a server and synchronizes.
+    /// Registers the account on a server (no synchronization: see
+    /// `background::register`). Registration is rare and explicit; it runs
+    /// under the lock.
     ///
     /// # Errors
     /// `invalid_recovery_key`, `invalid_credentials`, `email_taken`,
     /// `invalid_server_url`, `network`, server errors.
-    pub fn register(&mut self, server: &str, email: &str, recovery: &str) -> UiResult<SyncSummary> {
+    pub fn register_only(&mut self, server: &str, email: &str, recovery: &str) -> UiResult<()> {
         let key = recovery_key(recovery)?;
-        Ok(self
-            .vault_mut()?
-            .register(server, email, &key, unix_now())?)
+        Ok(self.vault_mut()?.register_only(server, email, &key)?)
     }
 
-    /// Synchronizes (with `reset`, a full resynchronization after a server
-    /// restore).
+    /// Prepares a synchronization (with `reset`, a full resynchronization
+    /// after a server restore).
     ///
     /// # Errors
-    /// `not_registered`, `server_rollback`, `network`, server errors.
-    pub fn sync(&mut self, reset: bool) -> UiResult<SyncSummary> {
-        Ok(self.vault_mut()?.sync(reset, unix_now())?)
+    /// `locked`, `not_registered`, `needs_master_password`.
+    pub fn prepare_sync(&self, reset: bool) -> UiResult<SyncJob> {
+        Ok(self.vault()?.sync_job(reset, unix_now())?)
     }
 
-    /// The account's devices.
+    /// Prepares the download of the account's devices.
     ///
     /// # Errors
-    /// `not_registered`, `untrusted_device_list`, `network`.
-    pub fn devices(&self) -> UiResult<Vec<DeviceView>> {
-        Ok(self.vault()?.devices()?)
+    /// As [`Self::prepare_sync`].
+    pub fn prepare_devices(&self) -> UiResult<DevicesJob> {
+        Ok(self.vault()?.devices_job()?)
     }
 
-    /// Revokes another device.
+    /// Prepares the revocation of another device.
     ///
     /// # Errors
-    /// `cannot_revoke_self`, `network`, server errors.
-    pub fn revoke_device(&self, device: DeviceId) -> UiResult<()> {
-        Ok(self.vault()?.revoke_device(device, unix_now())?)
+    /// `cannot_revoke_self`, or as [`Self::prepare_sync`].
+    pub fn prepare_revoke(&self, device: DeviceId) -> UiResult<RevokeJob> {
+        Ok(self.vault()?.revoke_job(device, unix_now())?)
+    }
+
+    /// The unlocked vault, for the steps of a running synchronization.
+    pub(crate) fn unlocked_vault(&mut self) -> Option<&mut Vault> {
+        self.vault.as_mut()
     }
 }
 

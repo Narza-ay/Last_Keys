@@ -14,9 +14,12 @@ pub mod engine;
 mod error;
 pub mod transport;
 
-pub use account::{Enrollment, enroll_device, login_registered, register_account};
+pub use account::{Enrollment, enroll_device, login_device, login_registered, register_account};
 pub use api::{Api, Session};
-pub use engine::{CONFLICT_SUFFIX, SyncReport, resync_vault, sync_vault};
+pub use engine::{
+    CONFLICT_SUFFIX, Direct, SyncReport, VaultAccess, resync_vault, resync_vault_with, sync_vault,
+    sync_vault_with,
+};
 pub use error::{Result, SyncError};
 #[cfg(feature = "http")]
 pub use transport::UreqTransport;

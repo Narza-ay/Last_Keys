@@ -9,17 +9,16 @@ use lk_core::{
 use lk_crypto::{KdfParams, MasterPassword, RecoveryKey, Zeroizing};
 use lk_protocol::CredentialKind;
 use lk_store::{Store, StoredItem};
-use lk_sync::{
-    Api, UreqTransport, enroll_device, login_registered, register_account, resync_vault, sync_vault,
-};
+use lk_sync::{Api, UreqTransport, enroll_device, login_registered, register_account, sync_vault};
 use lk_totp::Totp;
 use lk_vault::{ItemContent, ItemData, codec};
 
 use crate::draft::ItemDraft;
 use crate::error::{ClientError, Result};
+use crate::jobs::{DevicesJob, RevokeJob, SyncJob};
 use crate::view::{
-    DeviceStatus, DeviceView, Field, ItemSummary, ItemView, KdfView, RemoteView, SyncSummary,
-    TotpView, UnlockMethod, VaultInfo,
+    DeviceView, Field, ItemSummary, ItemView, KdfView, RemoteView, SyncSummary, TotpView,
+    UnlockMethod, VaultInfo,
 };
 
 /// Minimum length of a new master password (characters). Existing passwords
@@ -571,16 +570,89 @@ impl Vault {
         }
     }
 
-    fn remote_required(&self) -> Result<(Api<UreqTransport>, String)> {
-        self.remote()?.ok_or(ClientError::NotRegistered)
-    }
-
     fn full_session(&self, api: &Api<UreqTransport>, email: &str) -> Result<lk_sync::Session> {
         let keys = self
             .password_keys
             .as_ref()
             .ok_or(ClientError::NeedsMasterPassword)?;
         Ok(login_registered(api, email, keys, &self.device)?)
+    }
+
+    // -------------------------------------------- for jobs (crate::jobs)
+
+    /// The account's identifier.
+    #[must_use]
+    pub fn account_id(&self) -> lk_core::AccountId {
+        self.keys.account_id()
+    }
+
+    pub(crate) fn remote_binding(&self) -> Result<Option<(String, String)>> {
+        Ok(self.store.remote()?)
+    }
+
+    pub(crate) fn auth_key(&self) -> Result<&lk_crypto::AuthKey> {
+        Ok(self
+            .password_keys
+            .as_ref()
+            .ok_or(ClientError::NeedsMasterPassword)?
+            .auth_key())
+    }
+
+    pub(crate) fn wrapped_vault_keys(&self) -> Result<Vec<lk_core::WrappedVaultKey>> {
+        Ok(self.store.wrapped_vault_keys()?)
+    }
+
+    pub(crate) fn account_signing_key(&self) -> lk_crypto::VerifyingKey {
+        self.keys.signing_public_key()
+    }
+
+    pub(crate) fn sign_revocation(
+        &self,
+        device: DeviceId,
+        now: u64,
+    ) -> Result<lk_core::DeviceRevocation> {
+        Ok(self.keys.revoke_device(device, now)?)
+    }
+
+    /// Runs `f` with the store and the key of the vault `wrapped` belongs
+    /// to.
+    pub(crate) fn with_store_and_key<R>(
+        &mut self,
+        wrapped: &lk_core::WrappedVaultKey,
+        f: impl FnOnce(&mut Store, &VaultKey) -> R,
+    ) -> Result<R> {
+        if self.vault.vault_id() == wrapped.vault_id {
+            Ok(f(&mut self.store, &self.vault))
+        } else {
+            let key = self.keys.open_vault_key(wrapped)?;
+            Ok(f(&mut self.store, &key))
+        }
+    }
+
+    /// Prepares a synchronization that runs without this vault (see
+    /// [`crate::jobs`]).
+    ///
+    /// # Errors
+    /// [`ClientError::NotRegistered`], [`ClientError::NeedsMasterPassword`],
+    /// store errors.
+    pub fn sync_job(&self, reset: bool, now: u64) -> Result<SyncJob> {
+        SyncJob::prepare(self, reset, now)
+    }
+
+    /// Prepares the download of the device list.
+    ///
+    /// # Errors
+    /// As [`Self::sync_job`].
+    pub fn devices_job(&self) -> Result<DevicesJob> {
+        DevicesJob::prepare(self)
+    }
+
+    /// Prepares the revocation of another device (signed now).
+    ///
+    /// # Errors
+    /// [`ClientError::CannotRevokeSelf`], or as [`Self::sync_job`].
+    pub fn revoke_job(&self, device: DeviceId, now: u64) -> Result<RevokeJob> {
+        RevokeJob::prepare(self, device, now)
     }
 
     /// Server binding, if registered.
@@ -608,6 +680,21 @@ impl Vault {
         recovery_key: &RecoveryKey,
         now: u64,
     ) -> Result<SyncSummary> {
+        self.register_only(server, email, recovery_key)?;
+        self.sync(false, now)
+    }
+
+    /// Registers the account on a server (first device) without
+    /// synchronizing; see [`Self::register`].
+    ///
+    /// # Errors
+    /// As [`Self::register`].
+    pub fn register_only(
+        &mut self,
+        server: &str,
+        email: &str,
+        recovery_key: &RecoveryKey,
+    ) -> Result<()> {
         if self.store.remote()?.is_some() {
             return Err(ClientError::AlreadyRegistered);
         }
@@ -634,7 +721,7 @@ impl Vault {
             &certificate,
         )?;
         self.store.set_remote(&server, &email)?;
-        self.sync(false, now)
+        Ok(())
     }
 
     /// Synchronizes every vault. With `reset`, runs a full
@@ -645,23 +732,7 @@ impl Vault {
     /// [`ClientError::NotRegistered`], [`ClientError::NeedsMasterPassword`],
     /// network, server or rollback errors.
     pub fn sync(&mut self, reset: bool, now: u64) -> Result<SyncSummary> {
-        let (api, email) = self.remote_required()?;
-        let session = self.full_session(&api, &email)?;
-        let mut total = SyncSummary::default();
-        let result = (|| {
-            for wrapped in self.store.wrapped_vault_keys()? {
-                let vault = self.keys.open_vault_key(&wrapped)?;
-                let report = if reset {
-                    resync_vault(&api, &session, &mut self.store, &vault, &wrapped, now)?
-                } else {
-                    sync_vault(&api, &session, &mut self.store, &vault, &wrapped, now)?
-                };
-                total.add(&report);
-            }
-            Ok::<(), ClientError>(())
-        })();
-        let _ = api.logout(&session);
-        result.map(|()| total)
+        self.sync_job(reset, now)?.run(self)
     }
 
     /// The account's devices, verified with the account key (fails closed:
@@ -670,59 +741,7 @@ impl Vault {
     /// # Errors
     /// [`ClientError::UntrustedDeviceList`], network or server errors.
     pub fn devices(&self) -> Result<Vec<DeviceView>> {
-        let (api, email) = self.remote_required()?;
-        let session = self.full_session(&api, &email)?;
-        let list = api.devices(&session);
-        let _ = api.logout(&session);
-        let list = list?;
-        let certificates: Vec<_> = list.devices.iter().map(|d| d.certificate.clone()).collect();
-        let revocations: Vec<_> = list
-            .devices
-            .iter()
-            .filter_map(|d| d.revocation.clone())
-            .collect();
-        let trusted = lk_core::trusted_devices(
-            &self.keys.account_id(),
-            &self.keys.signing_public_key(),
-            &certificates,
-            &revocations,
-        )
-        .map_err(|_| ClientError::UntrustedDeviceList)?;
-        let mut out = Vec::new();
-        for entry in &list.devices {
-            let d = &entry.certificate.device;
-            let status = if entry.revocation.is_some() {
-                DeviceStatus::Revoked
-            } else if !trusted.iter().any(|t| t.device_id == d.device_id) {
-                // Unreachable after a successful verification; fail closed.
-                return Err(ClientError::UntrustedDeviceList);
-            } else if d.device_id == self.device.device_id() {
-                DeviceStatus::ThisDevice
-            } else {
-                DeviceStatus::Active
-            };
-            out.push(DeviceView {
-                id: d.device_id,
-                name: d.name.clone(),
-                platform: d.platform,
-                status,
-                enrolled_at: d.created_at_unix,
-                last_seen: entry.last_seen_unix,
-            });
-        }
-        out.sort_by(|a, b| {
-            (
-                a.status != DeviceStatus::ThisDevice,
-                a.status == DeviceStatus::Revoked,
-                a.enrolled_at,
-            )
-                .cmp(&(
-                    b.status != DeviceStatus::ThisDevice,
-                    b.status == DeviceStatus::Revoked,
-                    b.enrolled_at,
-                ))
-        });
-        Ok(out)
+        self.devices_job()?.run()
     }
 
     /// Resolves a device ID prefix among the account's devices.
@@ -763,15 +782,7 @@ impl Vault {
     /// # Errors
     /// [`ClientError::CannotRevokeSelf`], network or server errors.
     pub fn revoke_device(&self, device: DeviceId, now: u64) -> Result<()> {
-        if device == self.device.device_id() {
-            return Err(ClientError::CannotRevokeSelf);
-        }
-        let (api, email) = self.remote_required()?;
-        let session = self.full_session(&api, &email)?;
-        let revocation = self.keys.revoke_device(device, now)?;
-        let result = api.revoke(&session, &revocation);
-        let _ = api.logout(&session);
-        Ok(result?)
+        self.revoke_job(device, now)?.run()
     }
 
     /// Changes the master password (or, unlocked with the recovery key,

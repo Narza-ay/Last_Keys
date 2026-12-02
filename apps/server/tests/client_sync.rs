@@ -10,7 +10,9 @@
 
 mod common;
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use common::*;
 use lk_core::{
@@ -19,8 +21,9 @@ use lk_core::{
 use lk_crypto::{KdfParams, MasterPassword};
 use lk_store::Store;
 use lk_sync::{
-    Api, SyncError, SyncReport, UreqTransport, enroll_device, login_registered, register_account,
-    resync_vault, sync_vault,
+    Api, Direct, HttpResponse, Method, SyncError, SyncReport, Transport, UreqTransport,
+    VaultAccess, enroll_device, login_registered, register_account, resync_vault, sync_vault,
+    sync_vault_with,
 };
 use lk_vault::{ItemContent, ItemData, SecureNote, codec};
 
@@ -107,6 +110,98 @@ impl Device {
         let mut store = store;
         let pass = if reset { resync_vault } else { sync_vault };
         pass(&api, &session, &mut store, &self.vault, &self.wrapped, now)
+    }
+}
+
+/// Forwards requests to the server and, once, runs `hook` right after the
+/// first request matching `method` and `path` was answered: the local edit
+/// it makes happens while the client still holds a response it has not
+/// processed, as when the user keeps working during a synchronization.
+struct InFlight<'a> {
+    inner: UreqTransport,
+    method: Method,
+    path: &'static str,
+    hook: RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+}
+
+impl Transport for InFlight<'_> {
+    fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<HttpResponse, SyncError> {
+        let response = self.inner.send(method, path, token, body)?;
+        if method == self.method && path.contains(self.path) {
+            let hook = self.hook.borrow_mut().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        Ok(response)
+    }
+}
+
+/// Requests that change the server's items (push).
+const PUSH: (Method, &str) = (Method::Post, "/changes");
+/// Requests that read them (pull).
+const PULL: (Method, &str) = (Method::Get, "/changes?since=");
+
+/// Access that becomes unavailable once `locked` is set (the user locked
+/// the vault during the pass).
+struct Lockable<'a> {
+    direct: Direct<'a>,
+    locked: Rc<Cell<bool>>,
+}
+
+impl VaultAccess for Lockable<'_> {
+    fn with<R>(
+        &mut self,
+        f: impl FnOnce(&mut Store, &VaultKey) -> Result<R, SyncError>,
+    ) -> Result<R, SyncError> {
+        if self.locked.get() {
+            return Err(SyncError::Stopped);
+        }
+        self.direct.with(f)
+    }
+}
+
+impl Device {
+    /// A pass during which `hook` runs while a `request` is in flight;
+    /// `locked`, when set by the hook, makes the vault unavailable.
+    fn sync_during<'a>(
+        &self,
+        url: &str,
+        request: (Method, &'static str),
+        locked: Rc<Cell<bool>>,
+        hook: impl FnOnce() + 'a,
+    ) -> Result<SyncReport, SyncError> {
+        let api = Api::new(InFlight {
+            inner: UreqTransport::new(url).unwrap(),
+            method: request.0,
+            path: request.1,
+            hook: RefCell::new(Some(Box::new(hook))),
+        });
+        let mut store = self.store();
+        let keys = PasswordKeys::derive(
+            &MasterPassword::new(PASSWORD).unwrap(),
+            &store.account_bundle().unwrap().kdf,
+        )
+        .unwrap();
+        let session = login_registered(&api, EMAIL, &keys, &self.identity)?;
+        let mut access = Lockable {
+            direct: Direct {
+                store: &mut store,
+                vault: &self.vault,
+            },
+            locked,
+        };
+        sync_vault_with(&api, &session, &mut access, &self.wrapped, NOW + 10)
+    }
+
+    fn pending(&self) -> usize {
+        self.store().pending_changes().unwrap().len()
     }
 }
 
@@ -527,6 +622,126 @@ async fn restore_without_new_history_is_still_detected() {
             a.contents(),
             vec![("One".into(), "1".into()), ("Two".into(), "2b".into())]
         );
+    })
+    .await;
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edit_made_while_a_push_is_in_flight_is_pushed_too() {
+    let server = TestServer::default().await;
+    let url = server.serve_http().await;
+    blocking(move || {
+        let a = first_device(&url);
+        let item = a.add("Bank", "v1");
+        a.sync(&url).unwrap();
+        a.edit(&item, "v2");
+        // v2 is on its way to the server when the user saves v3.
+        let report = a
+            .sync_during(&url, PUSH, Rc::default(), || a.edit(&item, "v3"))
+            .unwrap();
+        assert_eq!((report.pushed, report.conflicts), (2, 0));
+        assert_eq!(a.pending(), 0);
+        let b = new_device(&url, "B");
+        b.sync(&url).unwrap();
+        let expected = vec![("Bank".to_owned(), "v3".to_owned())];
+        assert_eq!(a.contents(), expected);
+        assert_eq!(b.contents(), expected);
+    })
+    .await;
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edit_made_while_a_conflicting_push_is_in_flight_is_kept() {
+    let server = TestServer::default().await;
+    let url = server.serve_http().await;
+    blocking(move || {
+        let a = first_device(&url);
+        let item = a.add("Bank", "v1");
+        a.sync(&url).unwrap();
+        let b = new_device(&url, "B");
+        b.sync(&url).unwrap();
+        b.edit(&item, "edited on B");
+        b.sync(&url).unwrap();
+        // A's edit conflicts with B's; while the server's answer is in
+        // flight, the user edits again on A. The latest local version is
+        // the one kept (an earlier copy would lose it).
+        a.edit(&item, "first edit on A");
+        let report = a
+            .sync_during(&url, PUSH, Rc::default(), || {
+                a.edit(&item, "second edit on A")
+            })
+            .unwrap();
+        assert_eq!((report.conflicts, report.conflict_copies.len()), (1, 1));
+        assert_eq!(a.pending(), 0);
+        b.sync(&url).unwrap();
+        let expected = vec![
+            ("Bank".to_owned(), "edited on B".to_owned()),
+            (
+                "Bank (conflict copy)".to_owned(),
+                "second edit on A".to_owned(),
+            ),
+        ];
+        assert_eq!(a.contents(), expected);
+        assert_eq!(b.contents(), expected);
+    })
+    .await;
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edit_made_while_a_pull_is_in_flight_is_not_overwritten() {
+    let server = TestServer::default().await;
+    let url = server.serve_http().await;
+    blocking(move || {
+        let a = first_device(&url);
+        let item = a.add("Bank", "v1");
+        a.sync(&url).unwrap();
+        let b = new_device(&url, "B");
+        b.sync(&url).unwrap();
+        b.edit(&item, "edited on B");
+        b.sync(&url).unwrap();
+        // B's version is being downloaded when the user edits on A.
+        let report = a
+            .sync_during(&url, PULL, Rc::default(), || a.edit(&item, "edited on A"))
+            .unwrap();
+        assert_eq!((report.conflicts, report.conflict_copies.len()), (1, 1));
+        b.sync(&url).unwrap();
+        let expected = vec![
+            ("Bank".to_owned(), "edited on B".to_owned()),
+            ("Bank (conflict copy)".to_owned(), "edited on A".to_owned()),
+        ];
+        assert_eq!(a.contents(), expected);
+        assert_eq!(b.contents(), expected);
+    })
+    .await;
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn locking_during_a_pass_stops_it_and_loses_nothing() {
+    let server = TestServer::default().await;
+    let url = server.serve_http().await;
+    blocking(move || {
+        let a = first_device(&url);
+        a.add("Bank", "v1");
+        a.add("Mail", "v1");
+        // Locked while the push is in flight: its answer is not recorded.
+        let locked = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&locked);
+        let stopped = a.sync_during(&url, PUSH, locked, move || flag.set(true));
+        assert!(matches!(stopped, Err(SyncError::Stopped)), "{stopped:?}");
+        assert_eq!(a.pending(), 2);
+        // The next pass replays the same changes (idempotent on the
+        // server): nothing is duplicated.
+        let report = a.sync(&url).unwrap();
+        assert_eq!((report.pushed, report.conflicts), (2, 0));
+        assert_eq!(a.pending(), 0);
+        let b = new_device(&url, "B");
+        let received = b.sync(&url).unwrap();
+        assert_eq!(received.pulled, 2);
+        assert_eq!(b.contents(), a.contents());
     })
     .await;
     server.cleanup().await;

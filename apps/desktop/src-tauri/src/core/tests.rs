@@ -317,8 +317,11 @@ fn generator_and_items() {
     f.core.delete_history_entry(&id, 0).unwrap();
     f.core.delete_item(&id).unwrap();
     assert_eq!(f.core.get_item(&id).unwrap_err().kind, "not_found");
-    assert_eq!(f.core.sync(false).unwrap_err().kind, "not_registered");
-    assert_eq!(f.core.devices().unwrap_err().kind, "not_registered");
+    assert_eq!(
+        f.core.prepare_sync(false).unwrap_err().kind,
+        "not_registered"
+    );
+    assert_eq!(f.core.prepare_devices().unwrap_err().kind, "not_registered");
 }
 
 const EXPORT: &str = "name,url,username,password,note,folder,type\n\

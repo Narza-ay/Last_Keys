@@ -13,13 +13,22 @@
 //! Any sign that the server went back in time (other history identifier,
 //! cursor ahead of the server, older revision) stops the pass with
 //! [`SyncError::ServerRollback`]; [`resync_vault`] is the explicit recovery.
+//!
+//! ## Local access
+//! A pass touches the local store only through [`VaultAccess::with`], in
+//! short steps that each read, decide and write at once; no step waits for
+//! the network. A client can therefore release its vault between steps and
+//! let the user keep working, even editing, while a pass waits for the
+//! server ([`sync_vault_with`]). Every step re-reads what it decides on:
+//! a local change made while a request was in flight is never overwritten,
+//! it is pushed by a later round or pass.
 
 use std::collections::{BTreeMap, HashMap};
 
-use lk_core::{EncryptedItem, ItemId, VaultKey, WrappedVaultKey};
+use lk_core::{EncryptedItem, ItemId, VaultId, VaultKey, WrappedVaultKey};
 use lk_crypto::Zeroizing;
-use lk_protocol::{ItemState, PushChange, PushOutcome};
-use lk_store::{LocalItem, PendingChange, RemoteState, Store};
+use lk_protocol::{ItemState, PullResponse, PushChange, PushOutcome, PushResponse};
+use lk_store::{PendingChange, RemoteState, Store};
 use lk_vault::codec;
 use lk_vault::item::limits;
 use sha2::{Digest, Sha256};
@@ -52,7 +61,34 @@ pub struct SyncReport {
     pub conflict_copies: Vec<ItemId>,
 }
 
-/// Synchronizes one vault.
+/// Short, exclusive access to the local state of one vault: its store and
+/// its key. A pass calls [`Self::with`] for each local step and never
+/// between a request and its response.
+pub trait VaultAccess {
+    /// Runs `f` with the store and the key of the vault being synchronized.
+    ///
+    /// # Errors
+    /// The error of `f`, or [`SyncError::Stopped`] when the vault is no
+    /// longer available (for instance, the user locked it): the pass stops
+    /// there and can be run again later.
+    fn with<R>(&mut self, f: impl FnOnce(&mut Store, &VaultKey) -> Result<R>) -> Result<R>;
+}
+
+/// Access to a store held for the whole pass.
+pub struct Direct<'a> {
+    /// The local store.
+    pub store: &'a mut Store,
+    /// The key of the vault being synchronized.
+    pub vault: &'a VaultKey,
+}
+
+impl VaultAccess for Direct<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut Store, &VaultKey) -> Result<R>) -> Result<R> {
+        f(self.store, self.vault)
+    }
+}
+
+/// Synchronizes one vault, holding the store for the whole pass.
 ///
 /// # Errors
 /// Transport, server, store or integrity errors. A pass interrupted by an
@@ -65,29 +101,56 @@ pub fn sync_vault<T: Transport>(
     wrapped: &WrappedVaultKey,
     now: u64,
 ) -> Result<SyncReport> {
-    if wrapped.vault_id != vault.vault_id() {
-        return Err(SyncError::Integrity("vault key mismatch"));
-    }
+    sync_vault_with(api, session, &mut Direct { store, vault }, wrapped, now)
+}
+
+/// Synchronizes one vault through short local steps (see the module
+/// documentation): the vault can be used, and edited, while a request is
+/// in flight.
+///
+/// # Errors
+/// As [`sync_vault`], plus [`SyncError::Stopped`] from the access.
+pub fn sync_vault_with<T: Transport, A: VaultAccess>(
+    api: &Api<T>,
+    session: &Session,
+    access: &mut A,
+    wrapped: &WrappedVaultKey,
+    now: u64,
+) -> Result<SyncReport> {
+    let vault_id = wrapped.vault_id;
+    access.with(|_, vault| {
+        if vault.vault_id() == vault_id {
+            Ok(())
+        } else {
+            Err(SyncError::Integrity("vault key mismatch"))
+        }
+    })?;
     api.put_vault_key(session, wrapped)?;
     let mut report = SyncReport::default();
-    pull_all(api, session, store, vault, now, &mut report)?;
-    let mut index = ContentIndex::default();
+    pull_all(api, session, access, vault_id, now, &mut report)?;
     for _ in 0..MAX_ROUNDS {
-        let pending = latest_pending(store, vault)?;
-        if pending.is_empty() {
+        // The items changed when the round starts; conflict copies created
+        // during the round wait for the next one.
+        let round: Vec<ItemId> =
+            access.with(|store, vault| Ok(latest_pending(store, vault)?.into_keys().collect()))?;
+        if round.is_empty() {
             break;
         }
-        let mut ctx = Push {
-            api,
-            session,
-            vault,
-            now,
-            index: &mut index,
-            report: &mut report,
-        };
-        push_round(&mut ctx, store, pending)?;
+        let mut rest = round.as_slice();
+        while !rest.is_empty() {
+            let (batch, examined) = access.with(|store, vault| build_batch(store, vault, rest))?;
+            rest = rest.get(examined..).unwrap_or_default();
+            if batch.is_empty() {
+                continue;
+            }
+            let changes: Vec<PushChange> = batch.iter().map(|(c, _)| c.clone()).collect();
+            let response = api.push(session, &vault_id, changes)?;
+            access.with(|store, vault| {
+                apply_outcomes(store, vault, &batch, response, now, &mut report)
+            })?;
+        }
     }
-    pull_all(api, session, store, vault, now, &mut report)?;
+    pull_all(api, session, access, vault_id, now, &mut report)?;
     Ok(report)
 }
 
@@ -111,84 +174,136 @@ pub fn resync_vault<T: Transport>(
     wrapped: &WrappedVaultKey,
     now: u64,
 ) -> Result<SyncReport> {
-    if wrapped.vault_id != vault.vault_id() {
-        return Err(SyncError::Integrity("vault key mismatch"));
-    }
-    store.reset_sync(&vault.vault_id(), now)?;
-    sync_vault(api, session, store, vault, wrapped, now)
+    resync_vault_with(api, session, &mut Direct { store, vault }, wrapped, now)
 }
 
-fn pull_all<T: Transport>(
+/// [`resync_vault`] through short local steps, like [`sync_vault_with`].
+///
+/// # Errors
+/// As [`sync_vault_with`].
+pub fn resync_vault_with<T: Transport, A: VaultAccess>(
     api: &Api<T>,
     session: &Session,
-    store: &mut Store,
-    vault: &VaultKey,
+    access: &mut A,
+    wrapped: &WrappedVaultKey,
+    now: u64,
+) -> Result<SyncReport> {
+    access.with(|store, vault| {
+        if vault.vault_id() != wrapped.vault_id {
+            return Err(SyncError::Integrity("vault key mismatch"));
+        }
+        store.reset_sync(&wrapped.vault_id, now)?;
+        Ok(())
+    })?;
+    sync_vault_with(api, session, access, wrapped, now)
+}
+
+fn pull_all<T: Transport, A: VaultAccess>(
+    api: &Api<T>,
+    session: &Session,
+    access: &mut A,
+    vault_id: VaultId,
     now: u64,
     report: &mut SyncReport,
 ) -> Result<()> {
-    let vault_id = vault.vault_id();
-    let mut since = store.sync_cursor(&vault_id)?;
-    let mut known_history = store.sync_history(&vault_id)?;
+    // Only synchronization writes the cursor and the history: reading them
+    // once is enough.
+    let (mut since, mut known_history) = access.with(|store, _| {
+        Ok((
+            store.sync_cursor(&vault_id)?,
+            store.sync_history(&vault_id)?,
+        ))
+    })?;
     loop {
         let page = api.pull(session, &vault_id, since)?;
         let history = page.history.to_string();
-        match &known_history {
-            Some(known) if *known != history => {
-                return Err(SyncError::ServerRollback(
-                    "the server history changed, a backup was probably restored",
-                ));
+        check_page(&page, &history, known_history.as_deref(), since, vault_id)?;
+        let first = known_history.is_none();
+        access.with(|store, vault| {
+            if first {
+                store.set_sync_history(&vault_id, &history)?;
             }
-            _ => {}
-        }
-        if since > page.head {
-            return Err(SyncError::ServerRollback(
-                "the server has fewer changes than this device already received",
-            ));
-        }
-        if page.next_since < since
-            || page.next_since > page.head
-            || page
-                .items
-                .iter()
-                .any(|s| s.seq <= since || s.seq > page.head)
-        {
-            return Err(SyncError::Integrity("inconsistent pull cursor"));
-        }
-        if known_history.is_none() {
-            store.set_sync_history(&vault_id, &history)?;
-            known_history = Some(history);
-        }
-        let pending_items: Vec<ItemId> = latest_pending(store, vault)?.into_keys().collect();
-        for state in &page.items {
-            if let Some(item) = &state.item
-                && (item.item_id != state.item_id || item.vault_id != vault_id)
-            {
-                return Err(SyncError::Integrity("pulled item does not match its vault"));
-            }
-            if pending_items.contains(&state.item_id) {
-                // A local change is waiting: the push will detect the
-                // conflict and merge without losing either version.
-                continue;
-            }
-            let known = store
-                .local_item(&state.item_id)?
-                .map_or(0, |l| l.server_revision);
-            if state.revision < known {
-                return Err(SyncError::ServerRollback(
-                    "the server returned an older revision of an item",
-                ));
-            }
-            store.apply_remote(&vault_id, &remote(state), None, now)?;
-            if state.revision > known {
-                report.pulled = report.pulled.saturating_add(1);
-            }
-        }
-        store.set_sync_cursor(&vault_id, page.next_since)?;
+            apply_page(store, vault, &page, now, report)
+        })?;
+        known_history = Some(history);
         since = page.next_since;
         if !page.more {
             return Ok(());
         }
     }
+}
+
+/// Checks a pulled page against what this device already knows.
+fn check_page(
+    page: &PullResponse,
+    history: &str,
+    known_history: Option<&str>,
+    since: u64,
+    vault_id: VaultId,
+) -> Result<()> {
+    if known_history.is_some_and(|known| known != history) {
+        return Err(SyncError::ServerRollback(
+            "the server history changed, a backup was probably restored",
+        ));
+    }
+    if since > page.head {
+        return Err(SyncError::ServerRollback(
+            "the server has fewer changes than this device already received",
+        ));
+    }
+    if page.next_since < since
+        || page.next_since > page.head
+        || page
+            .items
+            .iter()
+            .any(|s| s.seq <= since || s.seq > page.head)
+    {
+        return Err(SyncError::Integrity("inconsistent pull cursor"));
+    }
+    if page.items.iter().any(|state| {
+        state
+            .item
+            .as_ref()
+            .is_some_and(|item| item.item_id != state.item_id || item.vault_id != vault_id)
+    }) {
+        return Err(SyncError::Integrity("pulled item does not match its vault"));
+    }
+    Ok(())
+}
+
+/// Applies a checked page, then moves the cursor (one local step).
+fn apply_page(
+    store: &mut Store,
+    vault: &VaultKey,
+    page: &PullResponse,
+    now: u64,
+    report: &mut SyncReport,
+) -> Result<()> {
+    let vault_id = vault.vault_id();
+    // Read in the same step as the writes: an item changed locally while
+    // the page was in flight is left for the push to merge.
+    let pending = latest_pending(store, vault)?;
+    for state in &page.items {
+        if pending.contains_key(&state.item_id) {
+            // A local change is waiting: the push will detect the conflict
+            // and merge without losing either version.
+            continue;
+        }
+        let known = store
+            .local_item(&state.item_id)?
+            .map_or(0, |l| l.server_revision);
+        if state.revision < known {
+            return Err(SyncError::ServerRollback(
+                "the server returned an older revision of an item",
+            ));
+        }
+        store.apply_remote(&vault_id, &remote(state), None, now)?;
+        if state.revision > known {
+            report.pulled = report.pulled.saturating_add(1);
+        }
+    }
+    store.set_sync_cursor(&vault_id, page.next_since)?;
+    Ok(())
 }
 
 fn remote(state: &ItemState) -> RemoteState {
@@ -305,78 +420,84 @@ impl ContentIndex {
     }
 }
 
-/// What a push round needs besides the store.
-struct Push<'a, T> {
-    api: &'a Api<T>,
-    session: &'a Session,
-    vault: &'a VaultKey,
-    now: u64,
-    index: &'a mut ContentIndex,
-    report: &'a mut SyncReport,
-}
-
-fn push_round<T: Transport>(
-    ctx: &mut Push<'_, T>,
+/// One local step of a push round: the next batch among `items` (the
+/// change sent for each, with the queue position it covers), and how many
+/// of `items` were examined. Items no longer waiting are skipped.
+fn build_batch(
     store: &mut Store,
-    pending: BTreeMap<ItemId, PendingChange>,
-) -> Result<()> {
-    let mut batch: Vec<(PushChange, LocalItem, u64)> = Vec::new();
+    vault: &VaultKey,
+    items: &[ItemId],
+) -> Result<(Vec<(PushChange, u64)>, usize)> {
+    let pending = latest_pending(store, vault)?;
+    let mut batch: Vec<(PushChange, u64)> = Vec::new();
     let mut batch_bytes = 0usize;
-    for (item_id, change) in pending {
+    let mut examined = 0usize;
+    for item_id in items {
+        let Some(change) = pending.get(item_id) else {
+            examined = examined.saturating_add(1);
+            continue;
+        };
         let local = store
-            .local_item(&item_id)?
+            .local_item(item_id)?
             .ok_or(SyncError::Integrity("queued change for a missing item"))?;
         if local.item.is_none() && local.server_revision == 0 {
             // Created and deleted before ever reaching the server.
-            store.mark_pushed(&item_id, 0, change.seq)?;
+            store.mark_pushed(item_id, 0, change.seq)?;
+            examined = examined.saturating_add(1);
             continue;
         }
         let size = content_len(local.item.as_ref());
         if !batch.is_empty()
             && (batch.len() >= MAX_BATCH || batch_bytes.saturating_add(size) > MAX_BATCH_BYTES)
         {
-            send_batch(ctx, store, std::mem::take(&mut batch))?;
-            batch_bytes = 0;
+            break;
         }
         batch_bytes = batch_bytes.saturating_add(size);
         batch.push((
             PushChange {
                 change_id: change.change_id,
-                item_id,
+                item_id: *item_id,
                 base_revision: local.server_revision,
-                item: local.item.clone(),
+                item: local.item,
             },
-            local,
             change.seq,
         ));
+        examined = examined.saturating_add(1);
     }
-    if !batch.is_empty() {
-        send_batch(ctx, store, batch)?;
-    }
-    Ok(())
+    Ok((batch, examined))
 }
 
-fn send_batch<T: Transport>(
-    ctx: &mut Push<'_, T>,
+/// One local step: records the server's answer to a batch.
+fn apply_outcomes(
     store: &mut Store,
-    batch: Vec<(PushChange, LocalItem, u64)>,
+    vault: &VaultKey,
+    batch: &[(PushChange, u64)],
+    response: PushResponse,
+    now: u64,
+    report: &mut SyncReport,
 ) -> Result<()> {
-    let changes: Vec<PushChange> = batch.iter().map(|(c, _, _)| c.clone()).collect();
-    let response = ctx.api.push(ctx.session, &ctx.vault.vault_id(), changes)?;
-    for ((change, local, seq), outcome) in batch.into_iter().zip(response.results) {
+    if response.results.len() != batch.len() {
+        return Err(SyncError::Integrity(
+            "push outcomes do not match the changes",
+        ));
+    }
+    // Rebuilt in each step: local edits between steps change contents.
+    let mut index = ContentIndex::default();
+    for ((change, seq), outcome) in batch.iter().zip(response.results) {
         match outcome {
             PushOutcome::Accepted { state } => {
                 if state.item_id != change.item_id {
                     return Err(SyncError::Integrity("push outcome for another item"));
                 }
-                store.mark_pushed(&change.item_id, state.revision, seq)?;
-                ctx.report.pushed = ctx.report.pushed.saturating_add(1);
+                // Changes queued after the one sent stay queued.
+                store.mark_pushed(&change.item_id, state.revision, *seq)?;
+                report.pushed = report.pushed.saturating_add(1);
             }
             PushOutcome::Conflict { current } => {
                 if current.item_id != change.item_id {
                     return Err(SyncError::Integrity("push outcome for another item"));
                 }
-                resolve_conflict(ctx, store, &local, &current, seq)?;
+                resolve_conflict(store, vault, &mut index, &current, now, report)?;
             }
         }
     }
@@ -384,15 +505,28 @@ fn send_batch<T: Transport>(
 }
 
 /// Merge rules of ADR-0008. No branch discards a version the user wrote.
-fn resolve_conflict<T: Transport>(
-    ctx: &mut Push<'_, T>,
+/// The local side is read now, not when the change was sent: an edit made
+/// while the request was in flight is the version kept.
+fn resolve_conflict(
     store: &mut Store,
-    local: &LocalItem,
+    vault: &VaultKey,
+    index: &mut ContentIndex,
     current: &ItemState,
-    seq: u64,
+    now: u64,
+    report: &mut SyncReport,
 ) -> Result<()> {
-    let vault = ctx.vault;
     let vault_id = vault.vault_id();
+    let Some(seq) = latest_pending(store, vault)?
+        .get(&current.item_id)
+        .map(|c| c.seq)
+    else {
+        // Nothing waits for this item any more: the final pull brings the
+        // server's state.
+        return Ok(());
+    };
+    let local = store
+        .local_item(&current.item_id)?
+        .ok_or(SyncError::Integrity("queued change for a missing item"))?;
     if current.revision < local.server_revision {
         // Includes an item the server no longer knows (revision 0).
         return Err(SyncError::ServerRollback(
@@ -409,32 +543,32 @@ fn resolve_conflict<T: Transport>(
                 .is_some_and(|t| same_content(&mine_plain, t));
             // The original item takes the server state (an edit, or a
             // deletion: then the local edit is re-created as a new item).
-            ctx.index.replace(
+            index.replace(
                 store,
                 vault,
                 Some(&mine_plain),
                 theirs_plain.as_ref().map(|t| t.as_slice()),
             )?;
             if !identical {
-                ctx.report.conflicts = ctx.report.conflicts.saturating_add(1);
-                keep_as_copy(ctx, store, &mine_plain)?;
+                report.conflicts = report.conflicts.saturating_add(1);
+                keep_as_copy(store, vault, index, &mine_plain, now, report)?;
             }
-            store.apply_remote(&vault_id, &server_state, Some(seq), ctx.now)?;
+            store.apply_remote(&vault_id, &server_state, Some(seq), now)?;
         }
         // Deleted here, edited (or deleted) on the server: the server state
         // wins; a deletion can be repeated, an edit could not be recovered.
         (None, theirs) => {
             if theirs.is_some() {
                 // The local deletion gives way to the server's version.
-                ctx.report.conflicts = ctx.report.conflicts.saturating_add(1);
+                report.conflicts = report.conflicts.saturating_add(1);
             }
-            if ctx.index.is_built()
+            if index.is_built()
                 && let Some(t) = theirs
             {
                 let theirs_plain = vault.open_item(t)?;
-                ctx.index.replace(store, vault, None, Some(&theirs_plain))?;
+                index.replace(store, vault, None, Some(&theirs_plain))?;
             }
-            store.apply_remote(&vault_id, &server_state, Some(seq), ctx.now)?;
+            store.apply_remote(&vault_id, &server_state, Some(seq), now)?;
         }
     }
     Ok(())
@@ -442,23 +576,22 @@ fn resolve_conflict<T: Transport>(
 
 /// Saves `plaintext` as a conflict copy, unless a live item with the same
 /// contents already exists (nothing would be lost by skipping it).
-fn keep_as_copy<T: Transport>(
-    ctx: &mut Push<'_, T>,
+fn keep_as_copy(
     store: &mut Store,
+    vault: &VaultKey,
+    index: &mut ContentIndex,
     plaintext: &[u8],
+    now: u64,
+    report: &mut SyncReport,
 ) -> Result<()> {
-    let copy = conflict_copy(ctx.vault, plaintext, ctx.now)?;
-    let copy_plain = ctx.vault.open_item(&copy)?;
-    if ctx
-        .index
-        .contains(store, ctx.vault, &content_digest(&copy_plain))?
-    {
+    let copy = conflict_copy(vault, plaintext, now)?;
+    let copy_plain = vault.open_item(&copy)?;
+    if index.contains(store, vault, &content_digest(&copy_plain))? {
         return Ok(());
     }
-    store.upsert_item(&copy, ctx.now)?;
-    ctx.index
-        .replace(store, ctx.vault, None, Some(&copy_plain))?;
-    ctx.report.conflict_copies.push(copy.item_id);
+    store.upsert_item(&copy, now)?;
+    index.replace(store, vault, None, Some(&copy_plain))?;
+    report.conflict_copies.push(copy.item_id);
     Ok(())
 }
 

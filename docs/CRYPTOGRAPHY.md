@@ -47,6 +47,12 @@ OS CSPRNG; there is no user-space PRNG.
 
 Labels are unique, versioned and never reused.
 
+The server authentication secret can only authenticate, never decrypt. It is
+the one secret a client duplicates on purpose: a background synchronization
+(desktop) holds its own copy for the duration of the pass, so that it can
+log in without holding the vault; the copy is wiped when the pass ends.
+Encryption keys are never duplicated this way.
+
 ## 4. Envelope (symmetric ciphertext)
 
 ```text

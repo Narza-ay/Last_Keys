@@ -22,6 +22,7 @@ pub mod autofill;
 pub mod draft;
 mod error;
 pub mod import;
+pub mod jobs;
 pub mod vault;
 pub mod view;
 
@@ -34,6 +35,7 @@ pub use import::{
     EntryStatus, ImportOptions, ImportPreview, ImportReport, KindCounts, Match, PreviewCounts,
     PreviewEntry,
 };
+pub use jobs::{DevicesJob, RevokeJob, SyncJob, VaultSource};
 pub use lk_import::{ImportError, Issue, IssueKind, Parsed, Source};
 pub use vault::{
     Created, Credential, Enrolled, MIN_MASTER_PASSWORD_CHARS, MIN_REFERENCE_CHARS, Vault,

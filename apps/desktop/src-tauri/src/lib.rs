@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod background;
 pub mod bridge;
 pub mod clipboard;
 pub mod commands;

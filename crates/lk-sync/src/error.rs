@@ -52,6 +52,10 @@ pub enum SyncError {
     /// Item model failure.
     #[error(transparent)]
     Vault(#[from] lk_vault::VaultError),
+    /// The local vault became unavailable during the pass (for instance,
+    /// it was locked); nothing is lost, the pass can be run again.
+    #[error("synchronization stopped: the vault is no longer available")]
+    Stopped,
 }
 
 /// Convenience result alias.

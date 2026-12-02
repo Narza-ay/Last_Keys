@@ -13,6 +13,7 @@ use lk_client::{
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::background;
 use crate::bridge::{BridgeService, BridgeStatus};
 use crate::core::{
     AppStatus, CopyResult, DesktopCore, GeneratedView, ImportLoaded, PassphraseOptions,
@@ -35,6 +36,17 @@ where
     F: FnOnce(&mut DesktopCore) -> UiResult<T> + Send + 'static,
 {
     run_on(Arc::clone(state.inner()), work).await
+}
+
+/// Runs `work` on a blocking thread, without taking the back end's lock.
+async fn blocking<T, F>(work: F) -> UiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> UiResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| UiError::internal())?
 }
 
 async fn run_on<T, F>(core: Shared, work: F) -> UiResult<T>
@@ -269,7 +281,8 @@ pub async fn rotate_recovery_key(state: State<'_, Shared>, password: String) -> 
     run(state, move |c| c.rotate_recovery_key(&password)).await
 }
 
-/// Registers the account on a server.
+/// Registers the account on a server, then synchronizes (network requests
+/// without the back end's lock, see `background`).
 #[tauri::command]
 pub async fn register(
     state: State<'_, Shared>,
@@ -278,25 +291,29 @@ pub async fn register(
     recovery_key: String,
 ) -> UiResult<SyncSummary> {
     let recovery_key = lk_client::Zeroizing::new(recovery_key);
-    run(state, move |c| c.register(&server, &email, &recovery_key)).await
+    let core = Arc::clone(state.inner());
+    blocking(move || background::register(&core, &server, &email, &recovery_key)).await
 }
 
-/// Synchronizes.
+/// Synchronizes; the rest of the application keeps working meanwhile.
 #[tauri::command]
 pub async fn sync(state: State<'_, Shared>, reset: bool) -> UiResult<SyncSummary> {
-    run(state, move |c| c.sync(reset)).await
+    let core = Arc::clone(state.inner());
+    blocking(move || background::sync(&core, reset)).await
 }
 
 /// The account's devices.
 #[tauri::command]
 pub async fn devices(state: State<'_, Shared>) -> UiResult<Vec<DeviceView>> {
-    run(state, |c| c.devices()).await
+    let core = Arc::clone(state.inner());
+    blocking(move || background::devices(&core)).await
 }
 
 /// Revokes another device.
 #[tauri::command]
 pub async fn revoke_device(state: State<'_, Shared>, id: DeviceId) -> UiResult<()> {
-    run(state, move |c| c.revoke_device(id)).await
+    let core = Arc::clone(state.inner());
+    blocking(move || background::revoke_device(&core, id)).await
 }
 
 /// Browser integration: state, registered browsers, paired extensions.

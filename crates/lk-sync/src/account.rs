@@ -3,9 +3,10 @@
 //! password.
 
 use lk_core::{
-    AccountKeyBundle, AccountKeys, DeviceCertificate, DeviceIdentity, PasswordKeys, Platform,
+    AccountKeyBundle, AccountKeys, DeviceCertificate, DeviceId, DeviceIdentity, PasswordKeys,
+    Platform,
 };
-use lk_crypto::{MasterPassword, RecoveryKey};
+use lk_crypto::{AuthKey, MasterPassword, RecoveryKey};
 use lk_protocol::{CredentialKind, SessionKind};
 
 use crate::api::{Api, Session};
@@ -60,12 +61,21 @@ pub fn login_registered<T: Transport>(
     password_keys: &PasswordKeys,
     device: &DeviceIdentity,
 ) -> Result<Session> {
-    let session = api.login(
-        email,
-        password_keys.auth_key(),
-        CredentialKind::Password,
-        device.device_id(),
-    )?;
+    login_device(api, email, password_keys.auth_key(), device.device_id())
+}
+
+/// [`login_registered`] with the authentication key itself (a copy held by
+/// a background task) and the device's identifier.
+///
+/// # Errors
+/// As [`login_registered`].
+pub fn login_device<T: Transport>(
+    api: &Api<T>,
+    email: &str,
+    auth: &AuthKey,
+    device_id: DeviceId,
+) -> Result<Session> {
+    let session = api.login(email, auth, CredentialKind::Password, device_id)?;
     if session.kind != SessionKind::Full {
         return Err(SyncError::Integrity(
             "this device is not registered on the account",

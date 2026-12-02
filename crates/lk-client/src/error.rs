@@ -104,6 +104,10 @@ pub enum ClientError {
     /// Filling a frame of another origin needs the user's confirmation.
     #[error("the form is in a frame of another origin; confirmation required")]
     ConfirmationRequired,
+    /// The vault was locked while an operation needed it (a background
+    /// synchronization stops there; nothing is lost).
+    #[error("the vault is locked")]
+    Locked,
     /// Synchronization or server error.
     #[error(transparent)]
     Sync(#[from] SyncError),
@@ -199,6 +203,8 @@ pub enum ErrorKind {
     Corrupted,
     /// Unexpected internal error.
     Internal,
+    /// The vault is locked.
+    Locked,
 }
 
 impl ErrorKind {
@@ -233,6 +239,7 @@ impl ErrorKind {
         Self::Server,
         Self::Corrupted,
         Self::Internal,
+        Self::Locked,
     ];
 
     /// Position in [`Self::ALL`]. The exhaustive `match` makes adding a
@@ -269,6 +276,7 @@ impl ErrorKind {
             Self::Server => 26,
             Self::Corrupted => 27,
             Self::Internal => 28,
+            Self::Locked => 29,
         }
     }
 }
@@ -301,6 +309,7 @@ impl ClientError {
             Self::IneligiblePage => ErrorKind::IneligiblePage,
             Self::OriginMismatch => ErrorKind::OriginMismatch,
             Self::ConfirmationRequired => ErrorKind::ConfirmationRequired,
+            Self::Locked => ErrorKind::Locked,
             Self::Sync(e) => sync_kind(e),
             Self::EmptyStore | Self::NoCertificate | Self::Store(_) | Self::Core(_) => {
                 ErrorKind::Corrupted
@@ -324,6 +333,7 @@ fn sync_kind(e: &SyncError) -> ErrorKind {
             _ => ErrorKind::Server,
         },
         SyncError::Integrity(_) => ErrorKind::Server,
+        SyncError::Stopped => ErrorKind::Locked,
         SyncError::Core(CoreError::InvalidCredentials) => ErrorKind::InvalidCredentials,
         SyncError::Auth(_) | SyncError::Core(_) | SyncError::Store(_) | SyncError::Vault(_) => {
             ErrorKind::Internal
