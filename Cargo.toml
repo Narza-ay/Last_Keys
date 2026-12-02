@@ -91,7 +91,7 @@ rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"
 
 # Desktop only (ADR-0010)
 tauri = { version = "=2.12.5" }
-tauri-build = { version = "=2.7.4" }
+tauri-build = { version = "=2.7.6" }
 arboard = { version = "3.7.0", default-features = false }
 # Native file dialog opened from Rust only (import, ADR-0012); its JavaScript
 # commands are not granted to the web view.
