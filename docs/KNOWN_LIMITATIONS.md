@@ -30,7 +30,7 @@ the security model.
 | After a push whose response was lost, editing the same item again before the next synchronization keeps the newer edit as a conflict copy of the device's own earlier version (nothing is lost, ADR-0008 amendment of 2026-12-02). | Send the identifiers of folded changes (later protocol revision) |
 | Revoking a device does not rotate vault keys (a revoked device keeps the keys it held; the server refuses it). | M7 |
 | The `lk` CLI is English-only, notes are entered on a single line, and every command asks for the master password (no session caching). | Use the desktop app for FR/EN and sessions |
-| Store crash-safety relies on SQLite transactions; process-kill injection tests are not written yet (V-S2). | Before v0.1 |
+| Store crash-safety is tested by killing the process (V-S2), not by cutting the power; durability after a power cut relies on SQLite (`synchronous = FULL`, WAL) and on the disk honouring flushes. | Power-cut testing needs hardware; not planned |
 | Argon2id default parameters measured only on a server vCPU (≈ 147 ms); not yet on mobile or in WebAssembly. | KDF campaign (V-C8): needs the physical devices and the WASM harness (M13) |
 | WebAssembly build is compile-checked in CI but not executed in a browser (the M5 extension does no cryptography, ADR-0011). | M13 (`lk-wasm` for the web application and the standalone extension mode) |
 | Device-identity and private-key storage use a caller-supplied wrapping key; platform key-store adapters (hardware protection) do not exist yet. | Phase 5 / M7 |

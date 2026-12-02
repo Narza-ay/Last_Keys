@@ -189,9 +189,10 @@ inputs, lock stops a pass); randomized multi-device simulation (V-Y3) with a
 replay of every push (V-Y2), both now met. The simulation found a real
 divergence present since M3 (lost push response + later remote change),
 fixed and covered by a deterministic test (ADR-0008 amendment).
+Store crash safety (V-S2): process-kill test, met for process crashes.
 
 Remaining before the release candidate: per-endpoint negative matrix
-(V-Y5), process-kill tests of the store (V-S2), lock on system sleep
+(V-Y5), lock on system sleep
 (V-A4), accessibility audit (V-U2), account deletion and change
 notifications on the server, arm64 image, French passphrase wordlist,
 1 h fuzzing per target (V-C5), internal security review of M1–M6,

@@ -32,6 +32,9 @@ semantic versioning once releases begin.
   server (V-Y3) with a replay of every push (V-Y2); tests of edits made
   while a request is in flight, of a lock during a pass, of client jobs,
   and of a desktop that stays responsive during a slow synchronization.
+- Store crash-safety test (V-S2): a writer process killed 40 times at
+  random points; the store always opens, passes SQLite's integrity check
+  and holds an exact prefix of the planned changes.
 
 ### Added — M6: NordPass import (2026-11-28)
 - ADR-0012: import pipeline (read in memory, parse, preview, confirm,
