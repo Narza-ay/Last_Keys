@@ -83,7 +83,8 @@ drive a native dialog.
 ```bash
 npm run lint && npm run typecheck   # includes the "no hard-coded text" rule
 npm test                            # Vitest: catalogues, drafts, screens
-npm run test:e2e                    # Playwright: the interface in Chromium
+npm run test:e2e                    # Playwright: the interface in Chromium,
+                                    # including the axe-core accessibility audit
 cargo test -p lk-desktop            # Rust back end
 npx tauri build --debug --no-bundle && xvfb-run -a node e2e-tauri/run.mjs
                                     # the real application (Linux, needs

@@ -52,6 +52,8 @@
   --danger: #c62f41;
   --danger-hover: #ad2536;
   --danger-soft: #fdecee;
+  /* Text on a danger background (buttons). */
+  --danger-text: #ffffff;
   --success: #137350;
   --success-soft: #e5f6ee;
   --warning: #8f5600;
@@ -88,6 +90,7 @@
     --danger: #ff6b7a;
     --danger-hover: #ff8592;
     --danger-soft: rgba(255, 107, 122, 0.13);
+    --danger-text: #0d0f17;
     --success: #4cd39a;
     --success-soft: rgba(76, 211, 154, 0.12);
     --warning: #ffb547;
@@ -123,6 +126,7 @@
   --danger: #ff6b7a;
   --danger-hover: #ff8592;
   --danger-soft: rgba(255, 107, 122, 0.13);
+  --danger-text: #0d0f17;
   --success: #4cd39a;
   --success-soft: rgba(76, 211, 154, 0.12);
   --warning: #ffb547;

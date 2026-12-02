@@ -19,6 +19,11 @@ semantic versioning once releases begin.
   RUSTSEC-2026-0620; the 4.1.3 line keeps a verified exception) and
   `pin-project-lite` 0.2.18 → 0.2.19 (0.2.18 was yanked).
 
+- Desktop: white text on the dark theme's danger buttons (2.75:1) and the
+  dimmed rows of revoked devices (about 2.5:1) failed WCAG contrast; found
+  by the accessibility audit. Danger buttons now use a dedicated text
+  token (dark text in the dark theme) and revoked rows dim their icon only.
+
 ### Changed — v0.1 work (2026-12-02)
 - Desktop: a synchronization, the device list and a revocation no longer
   block the window: their network requests run without holding the vault;
@@ -36,6 +41,10 @@ semantic versioning once releases begin.
   server (V-Y3) with a replay of every push (V-Y2); tests of edits made
   while a request is in flight, of a lock during a pass, of client jobs,
   and of a desktop that stays responsive during a slow synchronization.
+- Automated accessibility audit of the desktop interface (axe-core in
+  Playwright, WCAG 2.0/2.1/2.2 A and AA, every screen and dialog, both
+  themes and languages); `@axe-core/playwright` 4.14.0 and `axe-core`
+  4.14.1 as test-only dependencies (MPL-2.0, not shipped).
 - Server authorization matrix (V-Y5): every authenticated route against
   missing, malformed, logged-out, expired and revoked-device sessions,
   every session scope and another account's identifiers; the route list

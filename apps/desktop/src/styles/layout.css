@@ -845,8 +845,9 @@
   color: var(--text-3);
 }
 
-.device.revoked {
-  opacity: 0.6;
+/* Dimmed icon only: the text keeps its contrast (WCAG 1.4.3). */
+.device.revoked .device-icon {
+  opacity: 0.55;
 }
 
 /* --------------------------------------------------------------- import */
