@@ -91,7 +91,8 @@ plus the smoke scenario.
 
 Carried over (tracked in [AUDIT.md §3.3](docs/AUDIT.md#33-server-and-synchronization-phase-3)):
 * V-Y3 randomized simulation (≥ 5 devices, ≥ 10 000 operations) and the
-  V-Y2 property test — recommended before the v0.1 release candidate;
+  V-Y2 property test — recommended before the v0.1 release candidate
+  (done 2026-12-02);
 * V-Y5 systematic per-endpoint negative matrix;
 * V-Y7 timed clean-host run, upgrade from a previous release (needs a first
   release), arm64 images;
@@ -179,3 +180,20 @@ Carried over: Bitwarden, 1Password and generic CSV importers (spec IMP-1);
 1 h fuzzing campaign per target before release (V-C5).
 Next: v0.1 release candidate (regression suite, security review of M1–M6,
 deployment docs), once D-2 is closed.
+
+### v0.1 work — 2026-12-02
+Owner asked to continue with the v0.1 preparation while D-2 is pending.
+Delivered: desktop synchronization without blocking the window (network
+requests outside the vault lock, short local steps that re-read their
+inputs, lock stops a pass); randomized multi-device simulation (V-Y3) with a
+replay of every push (V-Y2), both now met. The simulation found a real
+divergence present since M3 (lost push response + later remote change),
+fixed and covered by a deterministic test (ADR-0008 amendment).
+
+Remaining before the release candidate: per-endpoint negative matrix
+(V-Y5), process-kill tests of the store (V-S2), lock on system sleep
+(V-A4), accessibility audit (V-U2), account deletion and change
+notifications on the server, arm64 image, French passphrase wordlist,
+1 h fuzzing per target (V-C5), internal security review of M1–M6,
+deployment docs; on the owner's side: D-2, Windows/macOS runs, the manual
+browser matrix.

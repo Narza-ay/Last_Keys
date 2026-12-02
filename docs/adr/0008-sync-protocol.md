@@ -89,6 +89,26 @@ apart, so the client treats both the same way and never resolves it silently:
   revision comparison alone could silently overwrite edits made after the
   restore by newly enrolled devices.
 
+### Pull cursor and lost responses (amended 2026-12-02, v0.1 work)
+Found by the randomized simulation (V-Y3): when the server applied a push
+but its response was lost, the retry gets the change's **recorded** outcome,
+an older revision than the server's current one. If a pull had meanwhile
+skipped that item (it had a local change waiting) and moved the cursor past
+it, the device never learned of the newer server states and diverged.
+The client now keeps its stored cursor before the first item it leaves for
+the push, so the final pull of the pass (or the next pass) pulls that item's
+current state again once its local change is settled. Pages after it are
+still applied; they are pulled again and re-applied without effect.
+Local steps of a pass also re-read the item they decide on, so a change made
+while a request is in flight is pushed later or kept as the conflict copy,
+never overwritten (desktop synchronization runs without holding the vault).
+
+Known consequence: if the user edits the same item again before the retry,
+the retry pushes that newer edit against the revision the lost push created;
+the newer edit is then kept as a conflict copy of the device's own earlier
+version (nothing is lost). Recognizing one's own lost change would need the
+client to send the identifiers of the changes it folded; deferred.
+
 ### Real time
 A WebSocket (`/v1/events`) only notifies "changes available" (no content);
 clients then pull. Polling is the fallback. (Delivered after the HTTP

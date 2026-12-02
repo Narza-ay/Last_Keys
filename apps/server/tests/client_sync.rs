@@ -143,6 +143,29 @@ impl Transport for InFlight<'_> {
     }
 }
 
+/// Forwards requests; the response to the first push is lost after the
+/// server applied it (the client gets a network error).
+struct LosesFirstPushResponse {
+    inner: UreqTransport,
+    lost: Cell<bool>,
+}
+
+impl Transport for LosesFirstPushResponse {
+    fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<HttpResponse, SyncError> {
+        let response = self.inner.send(method, path, token, body)?;
+        if method == Method::Post && path.ends_with("/changes") && !self.lost.replace(true) {
+            return Err(SyncError::Transport("response lost".into()));
+        }
+        Ok(response)
+    }
+}
+
 /// Requests that change the server's items (push).
 const PUSH: (Method, &str) = (Method::Post, "/changes");
 /// Requests that read them (pull).
@@ -198,6 +221,29 @@ impl Device {
             locked,
         };
         sync_vault_with(&api, &session, &mut access, &self.wrapped, NOW + 10)
+    }
+
+    /// A pass whose first push response is lost.
+    fn sync_losing_push_response(&self, url: &str) -> Result<SyncReport, SyncError> {
+        let api = Api::new(LosesFirstPushResponse {
+            inner: UreqTransport::new(url).unwrap(),
+            lost: Cell::new(false),
+        });
+        let mut store = self.store();
+        let keys = PasswordKeys::derive(
+            &MasterPassword::new(PASSWORD).unwrap(),
+            &store.account_bundle().unwrap().kdf,
+        )
+        .unwrap();
+        let session = login_registered(&api, EMAIL, &keys, &self.identity)?;
+        sync_vault(
+            &api,
+            &session,
+            &mut store,
+            &self.vault,
+            &self.wrapped,
+            NOW + 10,
+        )
     }
 
     fn pending(&self) -> usize {
@@ -742,6 +788,42 @@ async fn locking_during_a_pass_stops_it_and_loses_nothing() {
         let received = b.sync(&url).unwrap();
         assert_eq!(received.pulled, 2);
         assert_eq!(b.contents(), a.contents());
+    })
+    .await;
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_push_response_never_hides_later_server_changes() {
+    let server = TestServer::default().await;
+    let url = server.serve_http().await;
+    blocking(move || {
+        let a = first_device(&url);
+        let item = a.add("Bank", "v1");
+        a.sync(&url).unwrap();
+        let b = new_device(&url, "B");
+        b.sync(&url).unwrap();
+        // The server applies A's edit, but A never hears of it.
+        a.edit(&item, "edited on A");
+        assert!(matches!(
+            a.sync_losing_push_response(&url),
+            Err(SyncError::Transport(_))
+        ));
+        assert_eq!(a.pending(), 1);
+        // B sees the edit, then deletes the item.
+        b.sync(&url).unwrap();
+        assert_eq!(
+            b.contents(),
+            [("Bank".to_owned(), "edited on A".to_owned())]
+        );
+        b.delete(&item);
+        b.sync(&url).unwrap();
+        // A's retry learns the recorded (older) outcome of its edit; the
+        // deletion pulled before it must still be applied.
+        a.sync(&url).unwrap();
+        assert_eq!(a.pending(), 0);
+        assert!(a.contents().is_empty(), "{:?}", a.contents());
+        assert!(b.contents().is_empty());
     })
     .await;
     server.cleanup().await;

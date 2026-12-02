@@ -53,6 +53,15 @@ LK_EXTENSION_E2E=1 npm run build            # dist/chrome, dist/firefox, dist/ch
 xvfb-run -a node e2e/run.mjs                # needs the desktop build above
 ```
 
+The synchronization simulation runs with the server tests (10 000
+operations, about 80 s). `LK_SIM_OPS` changes the number of operations and
+`LK_SIM_SEED` (hexadecimal) the seed; a failure prints its seed, and the same
+seed replays the same choices:
+
+```bash
+LK_SIM_SEED=5 LK_SIM_OPS=1000 cargo test -p lk-server --test sync_simulation -- --nocapture
+```
+
 Fuzzing (nightly toolchain and `cargo install cargo-fuzz`):
 
 ```bash
@@ -80,7 +89,7 @@ cargo run --release -p lk-crypto --example kdf_bench
 | `lk-store` | store (11), sync state (7) | 18 | Create/open/refuse overwrite, reopen + unlock + decrypt, revisions/tombstones/change queue, rollback on failure, vault and account mismatch, password-change persistence, newer schema refused, tampered rows detected, owner-only files, **V-S1 canary test (no plaintext in database or WAL)**; sync metadata: monotonic cursors, server revisions, remote states applied without touching pending local changes, **rollback to an older revision refused**, server history per vault, full-resynchronization reset (live items queued, nothing local deleted), genuine migration from the frozen schema v1 to the latest |
 | `lk-auth` | unit (2), opaque (8), properties (1) | 11 | OPAQUE: same session token on both sides, wrong key, unknown account indistinguishable (equal response length), identifier binding, tampering, serialization, foreign server secret, malformed input; server decoders never panic |
 | `lk-protocol` | unit (2) | 2 | Wire format of error codes and push outcomes |
-| `lk-server` | unit (1), auth (12), devices (5), sync (10), client sync (11), client jobs (1) | 40 | **Against a real PostgreSQL** with a client built from the real crates: **an edit made while a push or a pull is in flight is never overwritten** (pushed next, or kept as the conflict copy instead of the version sent), **locking during a pass stops it and the next pass loses and duplicates nothing**; `lk-client` jobs stop on a locked vault or another account's vault, and the device list completes after the vault is locked; registration, login, enrollment, fake pre-login, wrong/unknown credentials, duplicate e-mail, closed registration, hostile bundles and certificates, single-use expiring attempts, recovery sessions, logout, rate limits; device enrollment, foreign certificates, revocation (immediate, permanent), forged revocations, immutable device keys; push/pull, decryption on another device, idempotent replays, conflicts, tombstones, misplaced/malformed items, account isolation, pagination, large items, oversized requests refused (256 KiB / 32 MiB, **V-Y6**), password change and recovery reset, bundle identity; **V-Y1** (no plaintext or password in the database); **multi-device synchronization over real HTTP with the `lk-sync` engine**: concurrent edits converge with a conflict copy (no version lost), deletion against edit keeps the edit, offline edits folded and retries safe, revoked device can no longer sync, wrong password cannot enroll; **restored backup detected** (new history, or cursor ahead of the server) and full resynchronization keeping every version without duplicate copies, then normal sync and a new device |
+| `lk-server` | unit (1), auth (12), devices (5), sync (10), client sync (12), client jobs (1), sync simulation (1) | 42 | **Against a real PostgreSQL** with a client built from the real crates: **randomized simulation (V-Y3)**: 5 devices, 10 000 seeded operations (creations, edits, deletions, offline periods, random order, duplicated pushes, responses lost after the server applied them), then convergence, no lost, invented or duplicated version, tombstones, and **every push ever sent replayed in a random order without changing the server (V-Y2)**; **a lost push response never hides later server changes**; **an edit made while a push or a pull is in flight is never overwritten** (pushed next, or kept as the conflict copy instead of the version sent), **locking during a pass stops it and the next pass loses and duplicates nothing**; `lk-client` jobs stop on a locked vault or another account's vault, and the device list completes after the vault is locked; registration, login, enrollment, fake pre-login, wrong/unknown credentials, duplicate e-mail, closed registration, hostile bundles and certificates, single-use expiring attempts, recovery sessions, logout, rate limits; device enrollment, foreign certificates, revocation (immediate, permanent), forged revocations, immutable device keys; push/pull, decryption on another device, idempotent replays, conflicts, tombstones, misplaced/malformed items, account isolation, pagination, large items, oversized requests refused (256 KiB / 32 MiB, **V-Y6**), password change and recovery reset, bundle identity; **V-Y1** (no plaintext or password in the database); **multi-device synchronization over real HTTP with the `lk-sync` engine**: concurrent edits converge with a conflict copy (no version lost), deletion against edit keeps the edit, offline edits folded and retries safe, revoked device can no longer sync, wrong password cannot enroll; **restored backup detected** (new history, or cursor ahead of the server) and full resynchronization keeping every version without duplicate copies, then normal sync and a new device |
 | `lk-sync` | unit (4) | 4 | Server URL policy (HTTPS only, plain HTTP only to the local machine), conflict copies marked and bounded in size, content comparison and content digest ignoring the modification time only |
 | `lk-cli` | unit (1), end to end (7) | 8 | Real binary: full workflow (add/list/search/show/reveal/TOTP/edit/history/restore/delete/info), wrong password, recovery-key password reset and rotation, init guards, secrets refused as arguments, generator, item references; **NordPass import** (dry run saves nothing, import, re-import adds nothing, similar entries on request, a file of another format refused, no secret printed) |
 | `lk-cli` (feature `server-e2e`) | sync end to end (2) | 2 | Real binary against an in-process server on PostgreSQL: registration (wrong recovery key refused), enrollment of a second device with e-mail + master password, edits propagated with password history, `devices`, `revoke` (revoked device locked out), password change and recovery-key reset updating the server credential, `sync --reset` against a healthy server changes nothing, third device enrolled with the reset password; plain HTTP to a remote host refused |
@@ -97,7 +106,7 @@ cargo run --release -p lk-crypto --example kdf_bench
 | Compose smoke test | `scripts/compose-smoke-test.sh` | 1 scenario | Real images and Compose file: setup, all services healthy, HTTPS through Caddy, server runs as uid 10001, PostgreSQL not published; register + sync with the real `lk` binary; backup, one more change, destruction of every volume, restore of the older backup with `restore.sh`, sync refused until `lk sync --reset`, resynchronization uploading the missing item, enrollment of a new device that receives all items (**V-Y7**); canary item, master password and e-mail absent from a plain `pg_dump` and from the server logs (**V-Y1**) |
 | Fuzz | `fuzz/fuzz_targets/` | 6 targets | Parsers never panic; accepted envelopes and sealed messages are canonical; recovery keys and items re-encode identically; every entry the NordPass importer accepts is a valid item |
 
-**Total: 312 Rust tests** (310 in the default feature set + 2 behind `server-e2e`), **77 desktop UI tests** (66 Vitest + 11 Playwright), **56 extension tests**, the real-application WebDriver scenario, the autofill end-to-end scenario and the Compose smoke scenario. Server and end-to-end tests require `LK_TEST_DATABASE_URL`; in CI they run in the `server-tests` job, the smoke test in `compose-smoke`, the UI tests in `desktop-ui`, the extension tests in `extension`, the real application and the autofill scenario in `desktop-app`.
+**Total: 314 Rust tests** (312 in the default feature set + 2 behind `server-e2e`), **77 desktop UI tests** (66 Vitest + 11 Playwright), **56 extension tests**, the real-application WebDriver scenario, the autofill end-to-end scenario and the Compose smoke scenario. Server and end-to-end tests require `LK_TEST_DATABASE_URL`; in CI they run in the `server-tests` job, the smoke test in `compose-smoke`, the UI tests in `desktop-ui`, the extension tests in `extension`, the real application and the autofill scenario in `desktop-app`.
 
 ## Manual autofill matrix (criterion V-A3)
 
@@ -118,6 +127,21 @@ result). Not run yet: ⬜.
 | Desktop locked: popup asks to unlock in the application | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Desktop closed: popup says it is not reachable | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Revocation in the desktop disconnects the extension | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+
+## Results — 2026-12-02, v0.1 work (Linux x86_64, toolchain 1.97.0)
+
+| Check | Result |
+|-------|--------|
+| `cargo fmt --check`, `cargo clippy -D warnings` (all targets, all features) | pass |
+| `cargo test --workspace` with PostgreSQL 16 (dev profile) | 312 passed, 0 failed |
+| `cargo test --workspace --exclude lk-server --release` | 270 passed, 0 failed |
+| `cargo test -p lk-cli --features server-e2e --test sync_e2e` | 2 passed, 0 failed |
+| `cargo check` wasm32, `cargo doc -D warnings` | pass |
+| `cargo deny check` | pass, with the new exception RUSTSEC-2026-0620 (AVX-512 backend of `curve25519-dalek` 4.1.3, compiled only by nightly compilers); the advisory guard confirms 0 AVX-512 and 0 `crypto_bigint` symbols linked |
+| Synchronization simulation (V-Y3, V-Y2) | 12 runs passed: seeds 1–8 with 1 000 operations, the default seed and seeds 1–3 with 10 000 (≈ 80–110 s each). Before the fix, seed 5 diverged (lost push response + later remote change) |
+| Mutation checks | snapshot-based conflict resolution → the in-flight conflict test fails; cursor moved past items left for the push → seed 5 and the deterministic lost-response test fail; desktop synchronization holding the lock → the responsiveness test fails (1.2 s wait) |
+| Desktop application, WebDriver, with a real server | 13/13 steps |
+| Autofill end to end | 12/12 steps |
 
 ## Results — 2026-11-28, M6 (Linux x86_64, toolchain 1.97.0)
 

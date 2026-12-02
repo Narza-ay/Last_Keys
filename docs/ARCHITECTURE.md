@@ -83,8 +83,8 @@ docs/                 specification, architecture, security, ADRs, audit
 | `lk-store` | M2, M3 | Local encrypted store (SQLite), migrations, tombstones, offline change queue, sync cursors, server revisions and history | ✅ |
 | `lk-auth` | M3 | OPAQUE registration/login (RFC 9807), session tokens | ✅ |
 | `lk-protocol` | M3 | Versioned API data types shared by server and clients | ✅ |
-| `lk-sync` | M3 | Typed API client, account registration and device enrollment, sync engine (pull/push, conflict copies, rollback detection, full resynchronization) | ✅ |
-| `lk-client` | M4 | Application layer shared by every client: vault lifecycle (create, enroll, unlock), items through edit drafts, view models without secrets, TOTP, account, sync, devices | ✅ |
+| `lk-sync` | M3 | Typed API client, account registration and device enrollment, sync engine (pull/push, conflict copies, rollback detection, full resynchronization; local access in short steps, so a client can keep its vault usable during network requests) | ✅ |
+| `lk-client` | M4 | Application layer shared by every client: vault lifecycle (create, enroll, unlock), items through edit drafts, view models without secrets, TOTP, account, sync, devices; server operations as jobs that run without holding the vault | ✅ |
 | `lk-import` | M6 | Export read in wiped memory, strict CSV reader, NordPass mapping (provisional until AUDIT D-2), issues by line ([ADR-0012](adr/0012-import.md)); Bitwarden, 1Password and CSV later | ✅ (NordPass mapping provisional) |
 | `lk-autofill` | M5 | Which stored URL may be used on which page: Public Suffix List (private section included), punycode, ports, schemes | ✅ |
 | `lk-bridge` | M5 | Browser bridge (ADR-0011): frames, requests, pairing material, mutual authentication, endpoint names, native messaging manifests | ✅ |

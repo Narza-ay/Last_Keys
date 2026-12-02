@@ -29,6 +29,13 @@ ignore = [
   # scripts/check-advisory-unlinked.sh verifies in CI (job "advisory-guard").
   # Remove when moving to opaque-ke 5 (crypto-bigint 0.7). See ADR-0005.
   { id = "RUSTSEC-2026-0387", reason = "affected crypto-bigint code is not linked (verified in CI by scripts/check-advisory-unlinked.sh)" },
+  # curve25519-dalek 4.1.3 (via opaque-ke 4 and voprf 0.5, both requiring
+  # ^4): arithmetic bug in the AVX-512
+  # backend. Version 4.1.3 compiles that backend only with a nightly
+  # compiler; every build we ship uses the pinned stable toolchain, and
+  # scripts/check-advisory-unlinked.sh verifies in CI that no AVX-512 code
+  # is linked. Remove when the dependents allow curve25519-dalek 5.
+  { id = "RUSTSEC-2026-0620", reason = "the affected AVX-512 backend is only compiled by nightly compilers; not linked (verified in CI by scripts/check-advisory-unlinked.sh)" },
 ]
 
 [licenses]

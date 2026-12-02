@@ -3,7 +3,9 @@
 //! One pass of [`sync_vault`]:
 //! 1. upload the wrapped vault key (idempotent);
 //! 2. pull every server state after the local cursor and apply it to items
-//!    that have no unsynchronized local change;
+//!    that have no unsynchronized local change (the stored cursor then
+//!    stays before the first item left aside, so that its server state is
+//!    pulled again once its local change is settled);
 //! 3. push the latest local state of every changed item (one change per
 //!    item, idempotent change id, base revision = last known server
 //!    revision), resolving conflicts with rules that never discard a version
@@ -214,6 +216,11 @@ fn pull_all<T: Transport, A: VaultAccess>(
             store.sync_history(&vault_id)?,
         ))
     })?;
+    // Once an item is left for the push, the stored cursor stays before
+    // it: the push may only learn of an older revision (the recorded
+    // outcome of a change the server had applied but whose response was
+    // lost), and the item's newer server states must be pulled again.
+    let mut held: Option<u64> = None;
     loop {
         let page = api.pull(session, &vault_id, since)?;
         let history = page.history.to_string();
@@ -223,7 +230,11 @@ fn pull_all<T: Transport, A: VaultAccess>(
             if first {
                 store.set_sync_history(&vault_id, &history)?;
             }
-            apply_page(store, vault, &page, now, report)
+            if let Some(seq) = apply_page(store, vault, &page, now, report)? {
+                held.get_or_insert(seq.saturating_sub(1));
+            }
+            store.set_sync_cursor(&vault_id, held.unwrap_or(page.next_since))?;
+            Ok(())
         })?;
         known_history = Some(history);
         since = page.next_since;
@@ -271,22 +282,25 @@ fn check_page(
     Ok(())
 }
 
-/// Applies a checked page, then moves the cursor (one local step).
+/// Applies a checked page (one local step). Returns the position of the
+/// first item left for the push, if any.
 fn apply_page(
     store: &mut Store,
     vault: &VaultKey,
     page: &PullResponse,
     now: u64,
     report: &mut SyncReport,
-) -> Result<()> {
+) -> Result<Option<u64>> {
     let vault_id = vault.vault_id();
     // Read in the same step as the writes: an item changed locally while
     // the page was in flight is left for the push to merge.
     let pending = latest_pending(store, vault)?;
+    let mut left: Option<u64> = None;
     for state in &page.items {
         if pending.contains_key(&state.item_id) {
             // A local change is waiting: the push will detect the conflict
             // and merge without losing either version.
+            left = Some(left.map_or(state.seq, |l| l.min(state.seq)));
             continue;
         }
         let known = store
@@ -302,8 +316,7 @@ fn apply_page(
             report.pulled = report.pulled.saturating_add(1);
         }
     }
-    store.set_sync_cursor(&vault_id, page.next_since)?;
-    Ok(())
+    Ok(left)
 }
 
 fn remote(state: &ItemState) -> RemoteState {

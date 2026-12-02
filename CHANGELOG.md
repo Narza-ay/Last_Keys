@@ -6,6 +6,33 @@ semantic versioning once releases begin.
 
 ## [Unreleased]
 
+### Fixed — v0.1 work (2026-12-02)
+- Synchronization: when the server applied a push whose response was lost,
+  a later retry received the change's recorded (older) outcome while the
+  pull cursor had already moved past the item's newer server states (an
+  edit or a deletion made meanwhile on another device); the device never
+  received them and diverged. The stored cursor now stays before any item
+  left for the push (ADR-0008 amendment). Found by the new randomized
+  simulation; present since M3.
+
+### Changed — v0.1 work (2026-12-02)
+- Desktop: a synchronization, the device list and a revocation no longer
+  block the window: their network requests run without holding the vault;
+  the synchronization engine works in short local steps that re-read what
+  they decide on (an edit made meanwhile is never overwritten); locking
+  stops a running synchronization.
+- `lk-sync`: `VaultAccess`, `sync_vault_with`, `resync_vault_with`,
+  `login_device`, `SyncError::Stopped`; push outcomes must match the
+  changes sent. `lk-client`: jobs (`SyncJob`, `DevicesJob`, `RevokeJob`,
+  `VaultSource`), `register_only`, error code `locked`. `AuthKey` can be
+  cloned (it authenticates, never decrypts).
+
+### Added — v0.1 work (2026-12-02)
+- Randomized multi-device synchronization simulation against the real
+  server (V-Y3) with a replay of every push (V-Y2); tests of edits made
+  while a request is in flight, of a lock during a pass, of client jobs,
+  and of a desktop that stays responsive during a slow synchronization.
+
 ### Added — M6: NordPass import (2026-11-28)
 - ADR-0012: import pipeline (read in memory, parse, preview, confirm,
   encrypt each item, report), duplicate policy and desktop file access.

@@ -27,7 +27,7 @@ the security model.
 | Server: no e-mail verification at registration (registering reveals whether an e-mail is already taken), no WebSocket notifications (clients synchronize on demand), no account deletion, plain (non-TLS) connection to PostgreSQL (intended for the internal Docker network only). | Before v0.1 (notifications, account deletion), before the official cloud (e-mail verification) |
 | Self-hosting: `linux/amd64` image only, built locally (no published or signed image); upgrade from a previous release untested (there is none yet). | arm64 and published images before v0.1; upgrade test with the first release |
 | After a server restore, every device must run `lk sync --reset`; versions written after the backup come back as conflict copies and deletions made after the backup reappear (nothing is lost). | Finer resynchronization (ADR-0008, "Restore") |
-| Synchronization is verified by deterministic multi-device scenarios only; the randomized simulation (≥ 5 devices, ≥ 10 000 operations, V-Y3) is not written yet. | Before v0.1 |
+| After a push whose response was lost, editing the same item again before the next synchronization keeps the newer edit as a conflict copy of the device's own earlier version (nothing is lost, ADR-0008 amendment of 2026-12-02). | Send the identifiers of folded changes (later protocol revision) |
 | Revoking a device does not rotate vault keys (a revoked device keeps the keys it held; the server refuses it). | M7 |
 | The `lk` CLI is English-only, notes are entered on a single line, and every command asks for the master password (no session caching). | Use the desktop app for FR/EN and sessions |
 | Store crash-safety relies on SQLite transactions; process-kill injection tests are not written yet (V-S2). | Before v0.1 |
@@ -39,6 +39,7 @@ the security model.
 | Strength estimation exists only for generated secrets (exact entropy); passwords chosen by users (including the master password) are not yet scored, only checked for length. | Security center (Phase 7) |
 | Passphrases use the English EFF wordlist only. | French wordlist with a compatible license (before v0.1) |
 | `opaque-ke` 4 depends on `crypto-bigint` 0.5 (RUSTSEC-2026-0387). The affected code is not linked with our cipher suite (verified in CI); the exception disappears with `opaque-ke` 5. | Migrate when `opaque-ke` 5 is stable |
+| `opaque-ke` 4 and `voprf` 0.5 require `curve25519-dalek` 4, whose AVX-512 backend has an arithmetic bug (RUSTSEC-2026-0620, published 2026-12). Version 4.1.3 compiles that backend only with a nightly compiler; our builds use the pinned stable toolchain, and CI verifies that no AVX-512 code is linked. | Migrate when `opaque-ke` allows `curve25519-dalek` 5 |
 | GitHub Actions in CI are pinned to major version tags, not commit SHAs. | Pin to SHAs when the release pipeline is set up (Phase 8) |
 
 ## Platform and design

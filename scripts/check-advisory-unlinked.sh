@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Verifies that the code affected by RUSTSEC-2026-0387 (crypto-bigint 0.5,
-# pulled in transitively by opaque-ke 4 / elliptic-curve 0.13) is not linked
-# into lk-auth. The advisory is ignored in deny.toml on that basis; if this
-# check ever fails, the exception is no longer valid and must be revisited.
+# Verifies that the code affected by two advisories ignored in deny.toml is
+# not linked; if this check ever fails, the exception is no longer valid and
+# must be revisited.
+# * RUSTSEC-2026-0387: crypto-bigint 0.5, pulled in transitively by
+#   opaque-ke 4 / elliptic-curve 0.13, must not be linked into lk-auth.
+# * RUSTSEC-2026-0620: the AVX-512 backend of curve25519-dalek 4.1.3, which
+#   that version compiles only with a nightly compiler (`cfg(nightly)` set by
+#   its build script). Release builds use the pinned stable toolchain; the
+#   AVX2 backend is the reference that the vector code is compiled at all.
 #
 # Method: build the lk-auth test binaries with every crate unoptimized (no
 # inlining can hide functions), then count symbols from the affected crate.
@@ -17,15 +22,22 @@ checked=0
 for bin in "$target_dir"/debug/deps/opaque-*; do
   [[ -f "$bin" && -x "$bin" ]] || continue
   checked=$((checked + 1))
-  affected=$(nm -C "$bin" | grep -c 'crypto_bigint' || true)
-  reference=$(nm -C "$bin" | grep -c 'curve25519_dalek' || true)
-  echo "$(basename "$bin"): crypto_bigint symbols=$affected (curve25519_dalek symbols=$reference)"
-  if [[ "$reference" -eq 0 ]]; then
+  symbols=$(nm -C "$bin")
+  affected=$(grep -c 'crypto_bigint' <<<"$symbols" || true)
+  reference=$(grep -c 'curve25519_dalek' <<<"$symbols" || true)
+  avx512=$(grep -cE 'avx512|backend::vector::ifma' <<<"$symbols" || true)
+  avx2=$(grep -cE 'spec_avx2|backend::vector::avx2' <<<"$symbols" || true)
+  echo "$(basename "$bin"): crypto_bigint symbols=$affected (curve25519_dalek symbols=$reference); AVX-512 backend symbols=$avx512 (AVX2 backend symbols=$avx2)"
+  if [[ "$reference" -eq 0 || "$avx2" -eq 0 ]]; then
     echo "error: reference symbols missing; the check itself is broken" >&2
     status=1
   fi
   if [[ "$affected" -ne 0 ]]; then
     echo "error: crypto_bigint code is linked; RUSTSEC-2026-0387 exception is invalid" >&2
+    status=1
+  fi
+  if [[ "$avx512" -ne 0 ]]; then
+    echo "error: the AVX-512 backend is linked; RUSTSEC-2026-0620 exception is invalid" >&2
     status=1
   fi
 done
