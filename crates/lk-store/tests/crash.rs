@@ -205,7 +205,8 @@ fn killing_the_writer_never_corrupts_the_store() {
     let exe = std::env::current_exe().unwrap();
     let mut rng = Rng(0x5EED_0002);
     let mut done = 0;
-    let mut killed_while_writing = 0;
+    let mut killed = 0;
+    let mut killed_after_writes = 0;
     for round in 0..ROUNDS {
         let mut child = Command::new(&exe)
             .args(["crash_writer", "--exact", "--ignored", "--test-threads=1"])
@@ -214,12 +215,23 @@ fn killing_the_writer_never_corrupts_the_store() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        // From almost at once (while the store opens) to well into the
-        // writes.
-        std::thread::sleep(Duration::from_millis(5 + rng.below(250)));
+        // Every fifth round, kill while the writer starts and opens the
+        // store; otherwise once it has written a random number of changes
+        // (whatever the speed of the machine and its disk).
+        let writes = if round % 5 == 0 {
+            std::thread::sleep(Duration::from_millis(rng.below(30)));
+            0
+        } else {
+            let target = done + 1 + usize::try_from(rng.below(200)).unwrap();
+            wait_for_changes(dir.path(), target.min(plan.len()), &mut child);
+            target
+        };
         if child.try_wait().unwrap().is_none() {
             child.kill().unwrap();
-            killed_while_writing += 1;
+            killed += 1;
+            if writes > 0 {
+                killed_after_writes += 1;
+            }
         }
         child.wait().unwrap();
         let now = check(dir.path(), &plan);
@@ -233,8 +245,32 @@ fn killing_the_writer_never_corrupts_the_store() {
         }
     }
     assert!(
-        killed_while_writing >= ROUNDS / 2,
-        "the writer was rarely killed"
+        killed >= ROUNDS * 3 / 4,
+        "the writer was rarely killed ({killed})"
+    );
+    assert!(
+        killed_after_writes >= ROUNDS / 2,
+        "the writer was rarely killed in the middle of its writes ({killed_after_writes})"
     );
     assert!(done > 0, "the writer never wrote");
+}
+
+/// Waits until the store holds `target` changes, the writer stops, or a
+/// minute passes. Reads through its own connection (WAL readers do not
+/// block the writer).
+fn wait_for_changes(dir: &Path, target: usize, child: &mut std::process::Child) {
+    let path = dir.join("vault.lkvault");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+        let count: Option<i64> = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .and_then(|c| c.query_row("SELECT count(*) FROM pending_changes", [], |r| r.get(0)))
+        .ok();
+        if count.and_then(|c| usize::try_from(c).ok()) >= Some(target) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
