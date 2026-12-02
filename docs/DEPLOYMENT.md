@@ -27,7 +27,7 @@ There is no official cloud deployment yet; desktop installers are built by CI, u
 | `compose-smoke` | Builds the server image and the `lk` binary, then runs `scripts/compose-smoke-test.sh`: the real Compose stack with TLS, registration, synchronization, backup, volume destruction, restore and enrollment of a new device |
 | `wasm` | `cargo check` of the portable crates for `wasm32-unknown-unknown` |
 | `deny` | `cargo deny check` (advisories, licenses, bans, sources) |
-| `advisory-guard` | Proves the code behind the one ignored advisory (RUSTSEC-2026-0387) is not linked |
+| `advisory-guard` | Proves the code behind the two ignored advisories (RUSTSEC-2026-0387, RUSTSEC-2026-0620) is not linked |
 | `docs` | `cargo doc` with warnings denied |
 
 `.github/workflows/fuzz.yml` runs every fuzz target nightly (and on demand).

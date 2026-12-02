@@ -283,7 +283,7 @@ jobs:
           command: check
 
   advisory-guard:
-    name: Advisory exception guard (RUSTSEC-2026-0387)
+    name: Advisory exception guards (RUSTSEC-2026-0387, RUSTSEC-2026-0620)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

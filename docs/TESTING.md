@@ -142,6 +142,7 @@ result). Not run yet: ⬜.
 | Mutation checks | snapshot-based conflict resolution → the in-flight conflict test fails; cursor moved past items left for the push → seed 5 and the deterministic lost-response test fail; desktop synchronization holding the lock → the responsiveness test fails (1.2 s wait) |
 | Desktop application, WebDriver, with a real server | 13/13 steps |
 | Autofill end to end | 12/12 steps |
+| CI run for commit `a531f01` | 14 of 16 jobs green (Rust tests on Linux and Windows, server tests with the simulation, Compose smoke test, desktop UI, real application, autofill end to end, extension, Linux and Windows installers, WebAssembly, cargo-deny with the new exception, advisory guard, docs). The two macOS jobs never started: GitHub found no hosted macOS runner ("not acquired by Runner … even after multiple attempts", macOS arm64 capacity notice); re-run with the next commit |
 
 ## Results — 2026-11-28, M6 (Linux x86_64, toolchain 1.97.0)
 
