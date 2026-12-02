@@ -8,6 +8,9 @@
 #   that version compiles only with a nightly compiler (`cfg(nightly)` set by
 #   its build script). Release builds use the pinned stable toolchain; the
 #   AVX2 backend is the reference that the vector code is compiled at all.
+#   Any AVX-512 symbol fails the check, whichever version it comes from
+#   (5.1.0, used by ed25519-dalek, is fixed and compiles that backend only
+#   when AVX-512 target features are enabled at compile time; we never do).
 #
 # Method: build the lk-auth test binaries with every crate unoptimized (no
 # inlining can hide functions), then count symbols from the affected crate.

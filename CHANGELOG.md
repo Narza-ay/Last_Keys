@@ -15,6 +15,10 @@ semantic versioning once releases begin.
   left for the push (ADR-0008 amendment). Found by the new randomized
   simulation; present since M3.
 
+- Dependencies: `curve25519-dalek` 5.0.0 → 5.1.0 (fixed for
+  RUSTSEC-2026-0620; the 4.1.3 line keeps a verified exception) and
+  `pin-project-lite` 0.2.18 → 0.2.19 (0.2.18 was yanked).
+
 ### Changed — v0.1 work (2026-12-02)
 - Desktop: a synchronization, the device list and a revocation no longer
   block the window: their network requests run without holding the vault;

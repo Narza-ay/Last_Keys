@@ -39,7 +39,7 @@ the security model.
 | Strength estimation exists only for generated secrets (exact entropy); passwords chosen by users (including the master password) are not yet scored, only checked for length. | Security center (Phase 7) |
 | Passphrases use the English EFF wordlist only. | French wordlist with a compatible license (before v0.1) |
 | `opaque-ke` 4 depends on `crypto-bigint` 0.5 (RUSTSEC-2026-0387). The affected code is not linked with our cipher suite (verified in CI); the exception disappears with `opaque-ke` 5. | Migrate when `opaque-ke` 5 is stable |
-| `opaque-ke` 4 and `voprf` 0.5 require `curve25519-dalek` 4, whose AVX-512 backend has an arithmetic bug (RUSTSEC-2026-0620, published 2026-12). Version 4.1.3 compiles that backend only with a nightly compiler; our builds use the pinned stable toolchain, and CI verifies that no AVX-512 code is linked. | Migrate when `opaque-ke` allows `curve25519-dalek` 5 |
+| `opaque-ke` 4 and `voprf` 0.5 require `curve25519-dalek` 4, whose AVX-512 backend has an arithmetic bug (RUSTSEC-2026-0620, published 2026-12). Version 4.1.3 compiles that backend only with a nightly compiler; our builds use the pinned stable toolchain, and CI verifies that no AVX-512 code is linked. The 5.x line (`ed25519-dalek` 3) is at the fixed 5.1.0. | Migrate when `opaque-ke` allows `curve25519-dalek` 5 |
 | GitHub Actions in CI are pinned to major version tags, not commit SHAs. | Pin to SHAs when the release pipeline is set up (Phase 8) |
 
 ## Platform and design
